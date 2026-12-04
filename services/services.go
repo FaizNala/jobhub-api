@@ -7,10 +7,16 @@ import (
 	"go.laravel.com/config"
 )
 
-type Services struct{}
+type Services struct {
+	SwaggerEnabled bool
+}
 
 func New(env *config.Env, app *laravel.App) Services {
-	return Services{}
+	isProd := env.String("APP_ENV", string(config.Production)) == string(config.Production)
+
+	return Services{
+		SwaggerEnabled: env.Bool("SWAGGER_ENABLED", !isProd),
+	}
 }
 
 func From(ctx context.Context) *Services {

@@ -1,16 +1,19 @@
 package routes
 
 import (
-	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/routing"
-	"go.laravel.com/web"
+
+	"app/handlers/joblistings"
+	"app/handlers/system"
 )
 
 func API(route *routing.Router, cfg *config.Config) {
-	route.Get("/version", version)
-}
+	route.Get("/version", system.Version).Name("api.version")
 
-func version(*web.Request) *web.Response {
-	return web.JSON(map[string]string{"laravel": laravel.Version})
+	route.Get("/job-listings", joblistings.Index).Name("job-listings.index")
+	route.Post("/job-listings", joblistings.Store).Name("job-listings.store")
+	route.Get("/job-listings/{job_listing}", joblistings.Show).Name("job-listings.show")
+	route.Patch("/job-listings/{job_listing}", joblistings.Update).Name("job-listings.update")
+	route.Delete("/job-listings/{job_listing}", joblistings.Destroy).Name("job-listings.destroy")
 }
