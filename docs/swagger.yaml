@@ -1,0 +1,324 @@
+basePath: /api
+definitions:
+  joblistings.PaginatedJobListings:
+    properties:
+      current_page:
+        example: 1
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/models.JobListing'
+        type: array
+      first_page_url:
+        type: string
+      from:
+        type: integer
+      last_page:
+        example: 1
+        type: integer
+      last_page_url:
+        type: string
+      links:
+        items:
+          $ref: '#/definitions/joblistings.PaginationLink'
+        type: array
+      next_page_url:
+        type: string
+      path:
+        type: string
+      per_page:
+        example: 15
+        type: integer
+      prev_page_url:
+        type: string
+      to:
+        type: integer
+      total:
+        example: 1
+        type: integer
+    type: object
+  joblistings.PaginationLink:
+    properties:
+      active:
+        type: boolean
+      label:
+        type: string
+      page:
+        type: integer
+      url:
+        type: string
+    type: object
+  joblistings.StoreJobListing:
+    properties:
+      company:
+        example: JobHub
+        type: string
+      description:
+        example: Build and scale JobHub APIs.
+        type: string
+      employment_type:
+        enum:
+        - full_time
+        - part_time
+        - contract
+        - internship
+        example: full_time
+        type: string
+      is_remote:
+        example: true
+        type: boolean
+      location:
+        example: Jakarta, Indonesia
+        type: string
+      salary_max:
+        example: 25000000
+        type: integer
+      salary_min:
+        example: 15000000
+        type: integer
+      status:
+        enum:
+        - open
+        - closed
+        example: open
+        type: string
+      title:
+        example: Senior Go Backend Engineer
+        type: string
+    type: object
+  joblistings.UpdateJobListing:
+    properties:
+      company:
+        example: JobHub
+        type: string
+      description:
+        type: string
+      employment_type:
+        enum:
+        - full_time
+        - part_time
+        - contract
+        - internship
+        type: string
+      is_remote:
+        type: boolean
+      location:
+        example: Remote
+        type: string
+      salary_max:
+        type: integer
+      salary_min:
+        type: integer
+      status:
+        enum:
+        - open
+        - closed
+        type: string
+      title:
+        example: Staff Go Engineer
+        type: string
+    type: object
+  models.JobListing:
+    properties:
+      company:
+        type: string
+      created_at:
+        type: string
+      description:
+        type: string
+      employment_type:
+        type: string
+      id:
+        type: integer
+      is_remote:
+        type: boolean
+      location:
+        type: string
+      salary_max:
+        type: integer
+      salary_min:
+        type: integer
+      status:
+        type: string
+      title:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  system.ErrorResponse:
+    properties:
+      message:
+        example: Not Found
+        type: string
+    type: object
+  system.ValidationErrorResponse:
+    properties:
+      errors:
+        additionalProperties:
+          items:
+            type: string
+          type: array
+        type: object
+      message:
+        example: The title field is required.
+        type: string
+    type: object
+  system.VersionResponse:
+    properties:
+      laravel:
+        example: 0.1.1
+        type: string
+    type: object
+info:
+  contact: {}
+  description: API backend for JobHub.
+  title: JobHub API
+  version: "1.0"
+paths:
+  /job-listings:
+    get:
+      description: Returns a paginated list of job listings ordered newest first.
+      parameters:
+      - description: Filter by status
+        enum:
+        - open
+        - closed
+        in: query
+        name: status
+        type: string
+      - description: Search by title or company
+        in: query
+        name: search
+        type: string
+      - default: 1
+        description: Page number
+        in: query
+        name: page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/joblistings.PaginatedJobListings'
+      summary: List job listings
+      tags:
+      - Job Listings
+    post:
+      consumes:
+      - application/json
+      description: Creates a new job listing and returns the persisted record.
+      parameters:
+      - description: Job listing payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/joblistings.StoreJobListing'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/models.JobListing'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      summary: Create a job listing
+      tags:
+      - Job Listings
+  /job-listings/{job_listing}:
+    delete:
+      description: Deletes an existing job listing by its ID.
+      parameters:
+      - description: Job listing ID
+        in: path
+        name: job_listing
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Delete a job listing
+      tags:
+      - Job Listings
+    get:
+      description: Returns a single job listing by its ID.
+      parameters:
+      - description: Job listing ID
+        in: path
+        name: job_listing
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.JobListing'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Show a job listing
+      tags:
+      - Job Listings
+    patch:
+      consumes:
+      - application/json
+      description: Updates only the fields supplied in the JSON body.
+      parameters:
+      - description: Job listing ID
+        in: path
+        name: job_listing
+        required: true
+        type: integer
+      - description: Fields to update
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/joblistings.UpdateJobListing'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.JobListing'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      summary: Update a job listing
+      tags:
+      - Job Listings
+  /version:
+    get:
+      description: Returns the installed Laravel for Go framework version.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/system.VersionResponse'
+      summary: API version
+      tags:
+      - System
+schemes:
+- http
+- https
+swagger: "2.0"

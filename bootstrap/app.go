@@ -19,6 +19,7 @@ func Options() laravel.Options {
 	return laravel.Options{
 		Routes: laravel.Routes{
 			API:    routes.API,
+			Bare:   routes.Docs,
 			Health: "/up",
 		},
 
