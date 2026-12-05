@@ -6,6 +6,6 @@ import (
 	"go.laravel.com/queue"
 )
 
-func createJobsTable(ctx context.Context) error {
+func createQueueJobsTable(ctx context.Context) error {
 	return queue.CreateTables(ctx)
 }

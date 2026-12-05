@@ -1,0 +1,34 @@
+FROM golang:1.27-alpine AS builder
+
+# Install build dependencies
+RUN apk add --no-cache git gcc musl-dev
+
+WORKDIR /app
+
+# Copy go mod files
+COPY go.mod go.sum ./
+
+# Download dependencies
+RUN go mod download
+
+COPY . .
+
+# Build the application
+RUN go build -o jobhub-api .
+
+FROM alpine:3.20
+
+# Install runtime dependencies
+RUN apk add --no-cache ca-certificates tzdata postgresql-client
+
+WORKDIR /app
+
+# Copy binary from builder
+COPY --from=builder /app/jobhub-api .
+
+# Copy all source files for hot reload support (air)
+COPY . .
+
+EXPOSE 8000
+
+CMD ["./jobhub-api", "serve"]

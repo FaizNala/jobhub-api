@@ -1,0 +1,1281 @@
+openapi: 3.1.0
+info:
+  title: Job Hunter AI API
+  version: 1.0.0-alpha
+  description: REST API for Job Hunter AI - mobile job search application with AI features
+  contact:
+    name: Job Hunter AI Team
+  license:
+    name: Proprietary
+
+servers:
+  - url: http://localhost:8000
+    description: Development server
+  - url: https://api.johhunter.ai/v1
+    description: Production server
+
+paths:
+  /v1/healthz:
+    get:
+      summary: Liveness probe
+      tags:
+        - System
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "ok"
+
+  /v1/auth/email/request:
+    post:
+      summary: Request OTP via email
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+              required:
+                - email
+      responses:
+        '202':
+          description: OTP sent successfully
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+              description: Request tracking ID
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/auth/email/verify:
+    post:
+      summary: Verify OTP and login/create user
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                code:
+                  type: string
+                  pattern: '^\d{6}$'
+                device:
+                  type: string
+                  description: Device identifier (optional)
+              required:
+                - email
+                - code
+      responses:
+        '200':
+          description: Successfully authenticated
+          headers:
+            X-Request-Id:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      access_token:
+                        type: string
+                      refresh_token:
+                        type: string
+                      user:
+                        $ref: '#/components/schemas/User'
+                      is_new_user:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/auth/refresh:
+    post:
+      summary: Refresh access token (with token rotation)
+      tags:
+        - Authentication
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: New tokens generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      access_token:
+                        type: string
+                      refresh_token:
+                        type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/auth/logout:
+    post:
+      summary: Logout and revoke current session
+      tags:
+        - Authentication
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Successfully logged out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/me:
+    get:
+      summary: Get current user profile
+      tags:
+        - Profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      summary: Update user profile
+      tags:
+        - Profile
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                locale:
+                  type: string
+                  enum: [id, en]
+                country:
+                  type: string
+                timezone:
+                  type: string
+                  description: IANA timezone (e.g., Asia/Jakarta)
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      summary: Delete account (soft delete)
+      tags:
+        - Profile
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Account deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/me/sessions:
+    get:
+      summary: List user sessions
+      tags:
+        - Profile
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Sessions list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/me/sessions/{id}:
+    delete:
+      summary: Revoke a session
+      tags:
+        - Profile
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Session revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/deck:
+    get:
+      summary: Get pending job cards (deck)
+      tags:
+        - Deck
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deck cards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeckCard'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+                  quota:
+                    $ref: '#/components/schemas/DeckQuota'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/deck/{matchId}/pass:
+    post:
+      summary: Pass on a job (swipe left)
+      tags:
+        - Deck
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: matchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Marked as passed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      match:
+                        $ref: '#/components/schemas/JobMatch'
+                      quota:
+                        $ref: '#/components/schemas/DeckQuota'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          description: Quota exhausted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/deck/{matchId}/track:
+    post:
+      summary: Track a job (save to Kanban)
+      tags:
+        - Deck
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: matchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Tracked successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      match:
+                        $ref: '#/components/schemas/JobMatch'
+                      application:
+                        $ref: '#/components/schemas/Application'
+                      quota:
+                        $ref: '#/components/schemas/DeckQuota'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          description: Quota exhausted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/deck/undo:
+    post:
+      summary: Undo last swipe
+      tags:
+        - Deck
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Swipe undone
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      match:
+                        $ref: '#/components/schemas/JobMatch'
+                      quota:
+                        $ref: '#/components/schemas/DeckQuota'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No swipe to undo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/applications:
+    get:
+      summary: List applications (tracker)
+      tags:
+        - Applications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: stage
+          in: query
+          schema:
+            type: string
+            enum: [scouted, shortlist, applied, interview, offer, rejected]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Applications list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApplicationWithJob'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+                  counts:
+                    type: object
+                    properties:
+                      all:
+                        type: integer
+                      scouted:
+                        type: integer
+                      shortlist:
+                        type: integer
+                      applied:
+                        type: integer
+                      interview:
+                        type: integer
+                      offer:
+                        type: integer
+                      rejected:
+                        type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      summary: Create application manually
+      tags:
+        - Applications
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                job_id:
+                  type: string
+                stage:
+                  type: string
+                  enum: [scouted, shortlist, applied, interview, offer, rejected]
+                  default: shortlist
+              required:
+                - job_id
+      responses:
+        '201':
+          description: Application created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Application'
+        '200':
+          description: Application already exists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/applications/{id}:
+    get:
+      summary: Get application details
+      tags:
+        - Applications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Application details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Application'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      summary: Update application
+      tags:
+        - Applications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stage:
+                  type: string
+                  enum: [scouted, shortlist, applied, interview, offer, rejected]
+                notes:
+                  type: string
+                next_event_at:
+                  type: string
+                  format: date-time
+                resume_id:
+                  type: string
+      responses:
+        '200':
+          description: Application updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      application:
+                        $ref: '#/components/schemas/Application'
+                      event:
+                        $ref: '#/components/schemas/ApplicationEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      summary: Delete application
+      tags:
+        - Applications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Application deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/jobs/{id}:
+    get:
+      summary: Get job details
+      tags:
+        - Jobs
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Job details with user context
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/JobDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/resumes:
+    get:
+      summary: List resumes
+      tags:
+        - Resumes
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [master, role, tailored]
+      responses:
+        '200':
+          description: Resumes list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Resume'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      summary: Create resume
+      tags:
+        - Resumes
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                  enum: [master, role, tailored]
+                target_role:
+                  type: string
+                  description: Required for kind=role
+                job_id:
+                  type: string
+                  description: Required for kind=tailored
+                title:
+                  type: string
+                content:
+                  type: object
+              required:
+                - kind
+                - title
+      responses:
+        '201':
+          description: Resume created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Resume'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/credits:
+    get:
+      summary: Get credit balance
+      tags:
+        - Credits
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Credit account
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CreditAccount'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/home:
+    get:
+      summary: Get home aggregation
+      tags:
+        - Home
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Home data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/HomeData'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        locale:
+          type: string
+        timezone:
+          type: string
+
+    UserDetail:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          properties:
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+        device:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    JobMatch:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [pending, passed, tracked]
+        acted_at:
+          type: string
+          format: date-time
+
+    DeckQuota:
+      type: object
+      properties:
+        used:
+          type: integer
+        limit:
+          type: integer
+        remaining:
+          type: integer
+        resets_at:
+          type: string
+          format: date-time
+
+    DeckCard:
+      type: object
+      properties:
+        match_id:
+          type: string
+        score:
+          type: number
+        reasons:
+          type: object
+        job:
+          $ref: '#/components/schemas/JobSummary'
+
+    JobSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        company:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            logo_url:
+              type: string
+        location:
+          type: string
+        work_model:
+          type: string
+        salary_min:
+          type: integer
+        salary_max:
+          type: integer
+        currency:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        seniority:
+          type: string
+
+    JobDetail:
+      allOf:
+        - $ref: '#/components/schemas/JobSummary'
+        - type: object
+          properties:
+            description:
+              type: string
+            interview_stages:
+              type: array
+              items:
+                type: object
+            apply_url:
+              type: string
+            user_application:
+              type: object
+              nullable: true
+              properties:
+                id:
+                  type: string
+                stage:
+                  type: string
+            user_match:
+              type: object
+              nullable: true
+              properties:
+                id:
+                  type: string
+                score:
+                  type: number
+
+    Application:
+      type: object
+      properties:
+        id:
+          type: string
+        stage:
+          type: string
+        notes:
+          type: string
+        next_event_at:
+          type: string
+          format: date-time
+        applied_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ApplicationWithJob:
+      allOf:
+        - $ref: '#/components/schemas/Application'
+        - type: object
+          properties:
+            job:
+              $ref: '#/components/schemas/JobSummary'
+            match_score:
+              type: number
+              nullable: true
+
+    ApplicationEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        from_stage:
+          type: string
+        to_stage:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    Resume:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [master, role, tailored]
+        target_role:
+          type: string
+          nullable: true
+        title:
+          type: string
+        strength_score:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreditAccount:
+      type: object
+      properties:
+        balance:
+          type: number
+        held:
+          type: number
+        available:
+          type: number
+        balance_units:
+          type: integer
+        held_units:
+          type: integer
+        available_units:
+          type: integer
+        period_end:
+          type: string
+          format: date-time
+          nullable: true
+        recent_ledger:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              delta:
+                type: number
+              reason:
+                type: string
+              created_at:
+                type: string
+                format: date-time
+
+    HomeData:
+      type: object
+      properties:
+        today_pick:
+          type: object
+          nullable: true
+          properties:
+            match_id:
+              type: string
+            score:
+              type: number
+            job:
+              $ref: '#/components/schemas/JobSummary'
+        deck_badge:
+          type: object
+          properties:
+            total_pending:
+              type: integer
+            quota_remaining:
+              type: integer
+        schedule:
+          type: array
+          items:
+            type: object
+            properties:
+              application_id:
+                type: string
+              job_title:
+                type: string
+              next_event_at:
+                type: string
+                format: date-time
+        pipeline:
+          type: object
+          properties:
+            all:
+              type: integer
+            scouted:
+              type: integer
+            shortlist:
+              type: integer
+            applied:
+              type: integer
+            interview:
+              type: integer
+            offer:
+              type: integer
+            rejected:
+              type: integer
+        cv_readiness:
+          type: object
+          nullable: true
+          properties:
+            strength_score:
+              type: integer
+            sections:
+              type: array
+              items:
+                type: object
+
+    Pagination:
+      type: object
+      properties:
+        limit:
+          type: integer
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+
+    ErrorDetail:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    Unauthorized:
+      description: Unauthorized - invalid or missing token
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    Forbidden:
+      description: Forbidden - access denied
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    Conflict:
+      description: Conflict - resource already exists or state conflict
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    example: validation_failed
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'
+
+    InternalServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/components/schemas/ErrorDetail'

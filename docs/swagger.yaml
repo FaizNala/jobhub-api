@@ -1,324 +1,1450 @@
-basePath: /api
+swagger: '2.0'
+info:
+  title: Job Hunter AI - Phase 1 API
+  description: REST API untuk Job Hunter AI aplikasi mobile pencari kerja dengan AI
+  version: 1.0.0-alpha
+  contact:
+    name: Job Hunter AI Team
+  license:
+    name: Proprietary
+
+host: localhost:8000
+basePath: /v1
+schemes:
+  - http
+  - https
+
+consumes:
+  - application/json
+produces:
+  - application/json
+
+securityDefinitions:
+  BearerAuth:
+    type: apiKey
+    name: Authorization
+    in: header
+    description: 'JWT token: Bearer {access_token}'
+
+security:
+  - BearerAuth: []
+
+paths:
+  /healthz:
+    get:
+      tags:
+        - System
+      summary: Liveness probe
+      description: Check if service is healthy
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                example: ok
+
+  /auth/email/request:
+    post:
+      tags:
+        - Authentication
+      summary: Request OTP via email
+      description: Generate dan kirim 6-digit OTP ke email (berlaku 10 menit)
+      security: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              email:
+                type: string
+                format: email
+                example: user@example.com
+      responses:
+        '202':
+          description: OTP sent successfully (Accepted)
+          schema:
+            type: object
+            properties:
+              data:
+                type: null
+        '400':
+          $ref: '#/responses/BadRequest'
+        '429':
+          $ref: '#/responses/TooManyRequests'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /auth/email/verify:
+    post:
+      tags:
+        - Authentication
+      summary: Verify OTP dan login/create user
+      description: Verifikasi kode OTP, buat user jika baru, return tokens dan user info
+      security: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              email:
+                type: string
+                format: email
+                example: user@example.com
+              code:
+                type: string
+                pattern: '^\d{6}$'
+                example: '123456'
+              device:
+                type: string
+                description: Device identifier (optional)
+                example: iPhone13
+            required:
+              - email
+              - code
+      responses:
+        '200':
+          description: Successfully authenticated
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/AuthResponse'
+        '400':
+          $ref: '#/responses/BadRequest'
+        '429':
+          $ref: '#/responses/TooManyRequests'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /auth/refresh:
+    post:
+      tags:
+        - Authentication
+      summary: Refresh access token (dengan token rotation)
+      description: Generate access token baru menggunakan refresh token (refresh token di-rotate)
+      parameters:
+        - name: body
+          in: body
+          schema:
+            type: object
+            properties:
+              refresh_token:
+                type: string
+      responses:
+        '200':
+          description: New tokens generated
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/TokenResponse'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Logout dan revoke current session
+      responses:
+        '204':
+          description: Successfully logged out
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /me:
+    get:
+      tags:
+        - Profile
+      summary: Get current user profile
+      responses:
+        '200':
+          description: User profile
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/UserDetail'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    patch:
+      tags:
+        - Profile
+      summary: Update user profile
+      parameters:
+        - name: body
+          in: body
+          schema:
+            type: object
+            properties:
+              name:
+                type: string
+              locale:
+                type: string
+                enum: [id, en]
+              country:
+                type: string
+              timezone:
+                type: string
+                description: IANA timezone (e.g., Asia/Jakarta)
+      responses:
+        '200':
+          description: User updated
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/UserDetail'
+        '400':
+          $ref: '#/responses/BadRequest'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '422':
+          $ref: '#/responses/ValidationError'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Profile
+      summary: Delete account (soft delete)
+      description: Soft delete user account dan revoke semua sessions
+      responses:
+        '204':
+          description: Account deleted
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /me/sessions:
+    get:
+      tags:
+        - Profile
+      summary: List user sessions (devices)
+      parameters:
+        - name: limit
+          in: query
+          type: integer
+          default: 50
+        - name: cursor
+          in: query
+          type: string
+      responses:
+        '200':
+          description: Sessions list
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/Session'
+              pagination:
+                $ref: '#/definitions/Pagination'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /me/sessions/{id}:
+    delete:
+      tags:
+        - Profile
+      summary: Revoke a session
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '204':
+          description: Session revoked
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /me/preferences:
+    get:
+      tags:
+        - Profile
+      summary: Get user preferences
+      responses:
+        '200':
+          description: User preferences
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Preference'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    put:
+      tags:
+        - Profile
+      summary: Update user preferences
+      parameters:
+        - name: body
+          in: body
+          schema:
+            type: object
+            properties:
+              target_roles:
+                type: array
+                items:
+                  type: string
+              work_models:
+                type: array
+                items:
+                  type: string
+              locations:
+                type: object
+              salary_min:
+                type: integer
+              salary_max:
+                type: integer
+              currency:
+                type: string
+      responses:
+        '200':
+          description: Preferences updated
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Preference'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '422':
+          $ref: '#/responses/ValidationError'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /deck:
+    get:
+      tags:
+        - Deck
+      summary: Get pending job cards (swipe deck)
+      description: Dapatkan kartu job yang pending (status=pending) dengan score tertinggi
+      parameters:
+        - name: limit
+          in: query
+          type: integer
+          default: 20
+          maximum: 100
+        - name: cursor
+          in: query
+          type: string
+      responses:
+        '200':
+          description: Deck cards
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/DeckCard'
+              pagination:
+                $ref: '#/definitions/Pagination'
+              quota:
+                $ref: '#/definitions/DeckQuota'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /deck/{matchId}/pass:
+    post:
+      tags:
+        - Deck
+      summary: Pass on a job (swipe left)
+      description: Mark match sebagai passed, kurangi quota. Atomic operation.
+      parameters:
+        - name: matchId
+          in: path
+          required: true
+          type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          type: string
+          description: Unique key untuk idempotency
+      responses:
+        '200':
+          description: Marked as passed
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  match:
+                    $ref: '#/definitions/JobMatch'
+                  quota:
+                    $ref: '#/definitions/DeckQuota'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '404':
+          $ref: '#/responses/NotFound'
+        '409':
+          $ref: '#/responses/Conflict'
+        '429':
+          description: Quota exhausted
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/definitions/ErrorDetail'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /deck/{matchId}/track:
+    post:
+      tags:
+        - Deck
+      summary: Track a job (save to Kanban, swipe right)
+      description: Mark match sebagai tracked, buat application, kurangi quota. Atomic operation.
+      parameters:
+        - name: matchId
+          in: path
+          required: true
+          type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Tracked successfully
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  match:
+                    $ref: '#/definitions/JobMatch'
+                  application:
+                    $ref: '#/definitions/Application'
+                  quota:
+                    $ref: '#/definitions/DeckQuota'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '404':
+          $ref: '#/responses/NotFound'
+        '409':
+          $ref: '#/responses/Conflict'
+        '429':
+          description: Quota exhausted
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/definitions/ErrorDetail'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /deck/undo:
+    post:
+      tags:
+        - Deck
+      summary: Undo last swipe
+      description: Batalkan swipe terakhir, reset match status ke pending, increment quota
+      responses:
+        '200':
+          description: Swipe undone
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  match:
+                    $ref: '#/definitions/JobMatch'
+                  quota:
+                    $ref: '#/definitions/DeckQuota'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '404':
+          description: No swipe to undo
+          schema:
+            type: object
+            properties:
+              error:
+                $ref: '#/definitions/ErrorDetail'
+        '409':
+          $ref: '#/responses/Conflict'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /applications:
+    get:
+      tags:
+        - Applications
+      summary: List applications (Kanban tracker)
+      parameters:
+        - name: stage
+          in: query
+          type: string
+          enum: [scouted, shortlist, applied, interview, offer, rejected]
+        - name: limit
+          in: query
+          type: integer
+          default: 20
+        - name: cursor
+          in: query
+          type: string
+      responses:
+        '200':
+          description: Applications list
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/ApplicationWithJob'
+              pagination:
+                $ref: '#/definitions/Pagination'
+              counts:
+                type: object
+                properties:
+                  all:
+                    type: integer
+                  scouted:
+                    type: integer
+                  shortlist:
+                    type: integer
+                  applied:
+                    type: integer
+                  interview:
+                    type: integer
+                  offer:
+                    type: integer
+                  rejected:
+                    type: integer
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    post:
+      tags:
+        - Applications
+      summary: Create application manually
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              job_id:
+                type: string
+              stage:
+                type: string
+                enum: [scouted, shortlist, applied, interview, offer, rejected]
+                default: shortlist
+            required:
+              - job_id
+      responses:
+        '201':
+          description: Application created
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Application'
+        '200':
+          description: Application already exists
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Application'
+        '400':
+          $ref: '#/responses/BadRequest'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '404':
+          $ref: '#/responses/NotFound'
+        '409':
+          $ref: '#/responses/Conflict'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /applications/{id}:
+    get:
+      tags:
+        - Applications
+      summary: Get application details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Application details
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Application'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    patch:
+      tags:
+        - Applications
+      summary: Update application
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+        - name: body
+          in: body
+          schema:
+            type: object
+            properties:
+              stage:
+                type: string
+                enum: [scouted, shortlist, applied, interview, offer, rejected]
+              notes:
+                type: string
+              next_event_at:
+                type: string
+                format: date-time
+              resume_id:
+                type: string
+      responses:
+        '200':
+          description: Application updated
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  application:
+                    $ref: '#/definitions/Application'
+                  event:
+                    $ref: '#/definitions/ApplicationEvent'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '422':
+          $ref: '#/responses/ValidationError'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Applications
+      summary: Delete application
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '204':
+          description: Application deleted
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /applications/{id}/events:
+    get:
+      tags:
+        - Applications
+      summary: Get application event history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Event timeline
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/ApplicationEvent'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /jobs/{id}:
+    get:
+      tags:
+        - Jobs
+      summary: Get job details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Job details with user context
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/JobDetail'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /resumes:
+    get:
+      tags:
+        - Resumes
+      summary: List resumes
+      parameters:
+        - name: kind
+          in: query
+          type: string
+          enum: [master, role, tailored]
+      responses:
+        '200':
+          description: Resumes list
+          schema:
+            type: object
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/Resume'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    post:
+      tags:
+        - Resumes
+      summary: Create resume
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum: [master, role, tailored]
+              target_role:
+                type: string
+                description: Required for kind=role
+              job_id:
+                type: string
+                description: Required for kind=tailored
+              title:
+                type: string
+              content:
+                type: object
+            required:
+              - kind
+              - title
+      responses:
+        '201':
+          description: Resume created
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Resume'
+        '400':
+          $ref: '#/responses/BadRequest'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '409':
+          $ref: '#/responses/Conflict'
+        '422':
+          $ref: '#/responses/ValidationError'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /resumes/{id}:
+    get:
+      tags:
+        - Resumes
+      summary: Get resume details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Resume details
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Resume'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    put:
+      tags:
+        - Resumes
+      summary: Update resume
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+        - name: body
+          in: body
+          schema:
+            type: object
+            properties:
+              title:
+                type: string
+              content:
+                type: object
+      responses:
+        '200':
+          description: Resume updated
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Resume'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '422':
+          $ref: '#/responses/ValidationError'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Resumes
+      summary: Delete resume
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '204':
+          description: Resume deleted
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /resumes/{id}/ats-preview:
+    get:
+      tags:
+        - Resumes
+      summary: Get ATS-formatted resume preview
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: ATS preview
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /resumes/{id}/make-master:
+    post:
+      tags:
+        - Resumes
+      summary: Promote resume to master
+      parameters:
+        - name: id
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Resume promoted to master
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/Resume'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '403':
+          $ref: '#/responses/Forbidden'
+        '404':
+          $ref: '#/responses/NotFound'
+        '409':
+          $ref: '#/responses/Conflict'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /credits:
+    get:
+      tags:
+        - Credits
+      summary: Get credit balance
+      responses:
+        '200':
+          description: Credit account
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/CreditAccount'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
+  /home:
+    get:
+      tags:
+        - Home
+      summary: Get home dashboard
+      description: Aggregated data untuk home screen - today pick, quota, schedule, pipeline
+      responses:
+        '200':
+          description: Home data
+          schema:
+            type: object
+            properties:
+              data:
+                $ref: '#/definitions/HomeData'
+        '401':
+          $ref: '#/responses/Unauthorized'
+        '500':
+          $ref: '#/responses/InternalServerError'
+
 definitions:
-  joblistings.PaginatedJobListings:
-    properties:
-      current_page:
-        example: 1
-        type: integer
-      data:
-        items:
-          $ref: '#/definitions/models.JobListing'
-        type: array
-      first_page_url:
-        type: string
-      from:
-        type: integer
-      last_page:
-        example: 1
-        type: integer
-      last_page_url:
-        type: string
-      links:
-        items:
-          $ref: '#/definitions/joblistings.PaginationLink'
-        type: array
-      next_page_url:
-        type: string
-      path:
-        type: string
-      per_page:
-        example: 15
-        type: integer
-      prev_page_url:
-        type: string
-      to:
-        type: integer
-      total:
-        example: 1
-        type: integer
+  User:
     type: object
-  joblistings.PaginationLink:
     properties:
-      active:
+      id:
+        type: string
+      email:
+        type: string
+      name:
+        type: string
+      locale:
+        type: string
+      timezone:
+        type: string
+
+  UserDetail:
+    allOf:
+      - $ref: '#/definitions/User'
+      - type: object
+        properties:
+          created_at:
+            type: string
+            format: date-time
+          updated_at:
+            type: string
+            format: date-time
+
+  AuthResponse:
+    type: object
+    properties:
+      access_token:
+        type: string
+      refresh_token:
+        type: string
+      user:
+        $ref: '#/definitions/User'
+      is_new_user:
         type: boolean
-      label:
-        type: string
-      page:
-        type: integer
-      url:
-        type: string
+
+  TokenResponse:
     type: object
-  joblistings.StoreJobListing:
     properties:
-      company:
-        example: JobHub
+      access_token:
         type: string
-      description:
-        example: Build and scale JobHub APIs.
+      refresh_token:
         type: string
-      employment_type:
-        enum:
-        - full_time
-        - part_time
-        - contract
-        - internship
-        example: full_time
-        type: string
-      is_remote:
-        example: true
-        type: boolean
-      location:
-        example: Jakarta, Indonesia
-        type: string
-      salary_max:
-        example: 25000000
-        type: integer
-      salary_min:
-        example: 15000000
-        type: integer
-      status:
-        enum:
-        - open
-        - closed
-        example: open
-        type: string
-      title:
-        example: Senior Go Backend Engineer
-        type: string
+
+  Session:
     type: object
-  joblistings.UpdateJobListing:
     properties:
-      company:
-        example: JobHub
+      id:
         type: string
-      description:
+      device:
         type: string
-      employment_type:
-        enum:
-        - full_time
-        - part_time
-        - contract
-        - internship
+      expires_at:
         type: string
-      is_remote:
-        type: boolean
-      location:
-        example: Remote
-        type: string
-      salary_max:
-        type: integer
-      salary_min:
-        type: integer
-      status:
-        enum:
-        - open
-        - closed
-        type: string
-      title:
-        example: Staff Go Engineer
-        type: string
-    type: object
-  models.JobListing:
-    properties:
-      company:
-        type: string
+        format: date-time
       created_at:
         type: string
-      description:
+        format: date-time
+
+  Preference:
+    type: object
+    properties:
+      user_id:
         type: string
-      employment_type:
-        type: string
-      id:
-        type: integer
-      is_remote:
-        type: boolean
-      location:
-        type: string
-      salary_max:
-        type: integer
+      target_roles:
+        type: array
+        items:
+          type: string
+      work_models:
+        type: array
+        items:
+          type: string
+      locations:
+        type: object
       salary_min:
         type: integer
-      status:
-        type: string
-      title:
+      salary_max:
+        type: integer
+      currency:
         type: string
       updated_at:
         type: string
+        format: date-time
+
+  JobMatch:
     type: object
-  system.ErrorResponse:
     properties:
-      message:
-        example: Not Found
+      id:
         type: string
+      status:
+        type: string
+        enum: [pending, passed, tracked]
+      acted_at:
+        type: string
+        format: date-time
+      created_at:
+        type: string
+        format: date-time
+
+  DeckCard:
     type: object
-  system.ValidationErrorResponse:
     properties:
-      errors:
-        additionalProperties:
-          items:
-            type: string
-          type: array
+      match_id:
+        type: string
+      score:
+        type: number
+        format: float
+      reasons:
         type: object
-      message:
-        example: The title field is required.
-        type: string
+      job:
+        $ref: '#/definitions/JobSummary'
+
+  JobSummary:
     type: object
-  system.VersionResponse:
     properties:
-      laravel:
-        example: 0.1.1
+      id:
         type: string
+      title:
+        type: string
+      company:
+        type: object
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          logo_url:
+            type: string
+      location:
+        type: string
+      work_model:
+        type: string
+      salary_min:
+        type: integer
+      salary_max:
+        type: integer
+      currency:
+        type: string
+      tags:
+        type: array
+        items:
+          type: string
+      seniority:
+        type: string
+
+  JobDetail:
+    allOf:
+      - $ref: '#/definitions/JobSummary'
+      - type: object
+        properties:
+          description:
+            type: string
+          interview_stages:
+            type: array
+            items:
+              type: object
+          apply_url:
+            type: string
+          user_application:
+            type: object
+            nullable: true
+            properties:
+              id:
+                type: string
+              stage:
+                type: string
+          user_match:
+            type: object
+            nullable: true
+            properties:
+              id:
+                type: string
+              score:
+                type: number
+
+  Application:
     type: object
-info:
-  contact: {}
-  description: API backend for JobHub.
-  title: JobHub API
-  version: "1.0"
-paths:
-  /job-listings:
-    get:
-      description: Returns a paginated list of job listings ordered newest first.
-      parameters:
-      - description: Filter by status
-        enum:
-        - open
-        - closed
-        in: query
-        name: status
+    properties:
+      id:
         type: string
-      - description: Search by title or company
-        in: query
-        name: search
+      stage:
         type: string
-      - default: 1
-        description: Page number
-        in: query
-        name: page
+      notes:
+        type: string
+      next_event_at:
+        type: string
+        format: date-time
+      applied_at:
+        type: string
+        format: date-time
+      created_at:
+        type: string
+        format: date-time
+      updated_at:
+        type: string
+        format: date-time
+
+  ApplicationWithJob:
+    allOf:
+      - $ref: '#/definitions/Application'
+      - type: object
+        properties:
+          job:
+            $ref: '#/definitions/JobSummary'
+          match_score:
+            type: number
+            format: float
+
+  ApplicationEvent:
+    type: object
+    properties:
+      id:
+        type: string
+      type:
+        type: string
+      from_stage:
+        type: string
+      to_stage:
+        type: string
+      created_at:
+        type: string
+        format: date-time
+
+  Resume:
+    type: object
+    properties:
+      id:
+        type: string
+      kind:
+        type: string
+        enum: [master, role, tailored]
+      target_role:
+        type: string
+      title:
+        type: string
+      strength_score:
         type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/joblistings.PaginatedJobListings'
-      summary: List job listings
-      tags:
-      - Job Listings
-    post:
-      consumes:
-      - application/json
-      description: Creates a new job listing and returns the persisted record.
-      parameters:
-      - description: Job listing payload
-        in: body
-        name: payload
-        required: true
-        schema:
-          $ref: '#/definitions/joblistings.StoreJobListing'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/models.JobListing'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/system.ValidationErrorResponse'
-      summary: Create a job listing
-      tags:
-      - Job Listings
-  /job-listings/{job_listing}:
-    delete:
-      description: Deletes an existing job listing by its ID.
-      parameters:
-      - description: Job listing ID
-        in: path
-        name: job_listing
-        required: true
+      created_at:
+        type: string
+        format: date-time
+      updated_at:
+        type: string
+        format: date-time
+
+  DeckQuota:
+    type: object
+    properties:
+      used:
         type: integer
-      responses:
-        "204":
-          description: No Content
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-      summary: Delete a job listing
-      tags:
-      - Job Listings
-    get:
-      description: Returns a single job listing by its ID.
-      parameters:
-      - description: Job listing ID
-        in: path
-        name: job_listing
-        required: true
+      limit:
         type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/models.JobListing'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-      summary: Show a job listing
-      tags:
-      - Job Listings
-    patch:
-      consumes:
-      - application/json
-      description: Updates only the fields supplied in the JSON body.
-      parameters:
-      - description: Job listing ID
-        in: path
-        name: job_listing
-        required: true
+      remaining:
         type: integer
-      - description: Fields to update
-        in: body
-        name: payload
-        required: true
-        schema:
-          $ref: '#/definitions/joblistings.UpdateJobListing'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/models.JobListing'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/system.ValidationErrorResponse'
-      summary: Update a job listing
-      tags:
-      - Job Listings
-  /version:
-    get:
-      description: Returns the installed Laravel for Go framework version.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/system.VersionResponse'
-      summary: API version
-      tags:
-      - System
-schemes:
-- http
-- https
-swagger: "2.0"
+      resets_at:
+        type: string
+        format: date-time
+
+  CreditAccount:
+    type: object
+    properties:
+      balance:
+        type: number
+        format: float
+      held:
+        type: number
+        format: float
+      available:
+        type: number
+        format: float
+      balance_units:
+        type: integer
+      held_units:
+        type: integer
+      available_units:
+        type: integer
+      period_end:
+        type: string
+        format: date-time
+      recent_ledger:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            delta:
+              type: number
+            reason:
+              type: string
+            created_at:
+              type: string
+              format: date-time
+
+  HomeData:
+    type: object
+    properties:
+      today_pick:
+        type: object
+        nullable: true
+        properties:
+          match_id:
+            type: string
+          score:
+            type: number
+          job:
+            $ref: '#/definitions/JobSummary'
+      deck_badge:
+        type: object
+        properties:
+          total_pending:
+            type: integer
+          quota_remaining:
+            type: integer
+      schedule:
+        type: array
+        items:
+          type: object
+          properties:
+            application_id:
+              type: string
+            job_title:
+              type: string
+            next_event_at:
+              type: string
+              format: date-time
+      pipeline:
+        type: object
+        properties:
+          all:
+            type: integer
+          scouted:
+            type: integer
+          shortlist:
+            type: integer
+          applied:
+            type: integer
+          interview:
+            type: integer
+          offer:
+            type: integer
+          rejected:
+            type: integer
+      cv_readiness:
+        type: object
+        nullable: true
+        properties:
+          strength_score:
+            type: integer
+          sections:
+            type: array
+            items:
+              type: object
+
+  Pagination:
+    type: object
+    properties:
+      limit:
+        type: integer
+      next_cursor:
+        type: string
+      has_more:
+        type: boolean
+
+  ErrorDetail:
+    type: object
+    required:
+      - code
+      - message
+    properties:
+      code:
+        type: string
+      message:
+        type: string
+      details:
+        type: object
+
+responses:
+  BadRequest:
+    description: Invalid request
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'
+
+  Unauthorized:
+    description: Unauthorized - invalid atau missing token
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'
+
+  Forbidden:
+    description: Forbidden - access denied
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'
+
+  NotFound:
+    description: Resource not found
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'
+
+  Conflict:
+    description: Conflict - resource sudah exists atau state conflict
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'
+
+  ValidationError:
+    description: Validation failed
+    schema:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: validation_failed
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+
+  TooManyRequests:
+    description: Rate limit exceeded
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'
+
+  InternalServerError:
+    description: Internal server error
+    schema:
+      type: object
+      properties:
+        error:
+          $ref: '#/definitions/ErrorDetail'

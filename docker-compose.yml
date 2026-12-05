@@ -1,0 +1,99 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: jobhub-postgres
+    environment:
+      POSTGRES_DB: jobhub
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.UTF-8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/docker-init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d jobhub"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - jobhub-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: jobhub-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - jobhub-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: jobhub-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://localhost:8000
+      DATABASE_URL: postgres://postgres@postgres:5432/jobhub
+      DB_READ_HOSTS: ""
+      DB_STICKY: "false"
+
+      SESSION_DRIVER: database
+      SESSION_TABLE: sessions
+      SESSION_LIFETIME: 120
+      SESSION_ENCRYPT: "false"
+
+      REDIS_URL: redis://redis:6379
+      REDIS_DB: 0
+      REDIS_CACHE_DB: 1
+
+      CACHE_STORE: database
+      DB_CACHE_TABLE: cache
+      DB_CACHE_LOCK_TABLE: cache_locks
+
+      QUEUE_CONNECTION: database
+      DB_QUEUE_TABLE: queue_jobs
+      DB_QUEUE: default
+
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+
+      BCRYPT_ROUNDS: 12
+      FILESYSTEM_DISK: local
+      MAIL_MAILER: log
+      MAIL_FROM_ADDRESS: hello@example.com
+      MAIL_FROM_NAME: "jobhub-api"
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    working_dir: /app
+    command: go run . serve
+    networks:
+      - jobhub-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  jobhub-network:
+    driver: bridge
