@@ -105,7 +105,7 @@ func (f *UpdateJobListing) Rules() validation.Rules {
 //	@Param			search	query		string	false	"Search by title or company"
 //	@Param			page	query		int		false	"Page number"	default(1)
 //	@Success		200		{object}	PaginatedJobListings
-//	@Router			/job-listings [get]
+//	@Router			/v1/job-listings [get]
 func Index(r *web.Request) *web.Response {
 	filters, err := r.Query[ListFilters]()
 	if err != nil {
@@ -133,15 +133,17 @@ func Index(r *web.Request) *web.Response {
 
 // Store validates and creates a new job listing.
 //
-//	@Summary		Create a job listing
-//	@Description	Creates a new job listing and returns the persisted record.
-//	@Tags			Job Listings
-//	@Accept			json
-//	@Produce		json
-//	@Param			payload	body		StoreJobListing	true	"Job listing payload"
-//	@Success		201		{object}	models.JobListing
-//	@Failure		422		{object}	system.ValidationErrorResponse
-//	@Router			/job-listings [post]
+// @Summary		Create a job listing
+// @Description	Creates a new job listing and returns the persisted record.
+// @Tags			Job Listings
+// @Security		BearerAuth
+// @Accept			json
+// @Produce		json
+// @Param			payload	body		StoreJobListing	true	"Job listing payload"
+// @Success		201		{object}	models.JobListing
+// @Failure		401		{object}	system.ErrorResponse
+// @Failure		422		{object}	system.ValidationErrorResponse
+// @Router			/v1/job-listings [post]
 func Store(r *web.Request) *web.Response {
 	form, err := r.Validate[StoreJobListing]()
 	if err != nil {
@@ -187,7 +189,7 @@ func Store(r *web.Request) *web.Response {
 //	@Param			job_listing	path		int	true	"Job listing ID"
 //	@Success		200			{object}	models.JobListing
 //	@Failure		404			{object}	system.ErrorResponse
-//	@Router			/job-listings/{job_listing} [get]
+//	@Router			/v1/job-listings/{job_listing} [get]
 func Show(r *web.Request) *web.Response {
 	listing, err := model.FromRoute[models.JobListing](r, "job_listing")
 	if err != nil {
@@ -199,17 +201,19 @@ func Show(r *web.Request) *web.Response {
 
 // Update partially updates an existing job listing.
 //
-//	@Summary		Update a job listing
-//	@Description	Updates only the fields supplied in the JSON body.
-//	@Tags			Job Listings
-//	@Accept			json
-//	@Produce		json
-//	@Param			job_listing	path		int					true	"Job listing ID"
-//	@Param			payload		body		UpdateJobListing	true	"Fields to update"
-//	@Success		200			{object}	models.JobListing
-//	@Failure		404			{object}	system.ErrorResponse
-//	@Failure		422			{object}	system.ValidationErrorResponse
-//	@Router			/job-listings/{job_listing} [patch]
+// @Summary		Update a job listing
+// @Description	Updates only the fields supplied in the JSON body.
+// @Tags			Job Listings
+// @Security		BearerAuth
+// @Accept			json
+// @Produce		json
+// @Param			job_listing	path		int					true	"Job listing ID"
+// @Param			payload		body		UpdateJobListing	true	"Fields to update"
+// @Success		200			{object}	models.JobListing
+// @Failure		401			{object}	system.ErrorResponse
+// @Failure		404			{object}	system.ErrorResponse
+// @Failure		422			{object}	system.ValidationErrorResponse
+// @Router			/v1/job-listings/{job_listing} [patch]
 func Update(r *web.Request) *web.Response {
 	listing, err := model.FromRoute[models.JobListing](r, "job_listing")
 	if err != nil {
@@ -252,13 +256,15 @@ func Update(r *web.Request) *web.Response {
 
 // Destroy deletes a job listing by ID.
 //
-//	@Summary		Delete a job listing
-//	@Description	Deletes an existing job listing by its ID.
-//	@Tags			Job Listings
-//	@Param			job_listing	path	int	true	"Job listing ID"
-//	@Success		204
-//	@Failure		404	{object}	system.ErrorResponse
-//	@Router			/job-listings/{job_listing} [delete]
+// @Summary		Delete a job listing
+// @Description	Deletes an existing job listing by its ID.
+// @Tags			Job Listings
+// @Security		BearerAuth
+// @Param			job_listing	path	int	true	"Job listing ID"
+// @Success		204
+// @Failure		401	{object}	system.ErrorResponse
+// @Failure		404	{object}	system.ErrorResponse
+// @Router			/v1/job-listings/{job_listing} [delete]
 func Destroy(r *web.Request) *web.Response {
 	listing, err := model.FromRoute[models.JobListing](r, "job_listing")
 	if err != nil {

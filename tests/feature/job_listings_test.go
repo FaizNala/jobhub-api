@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 
 	"app/database/factories"
 	"app/models"
@@ -24,17 +25,35 @@ func TestJobListingsCanBeListedAndFiltered(t *testing.T) {
 		j.Status = "closed"
 	})
 
-	client.GetJSON("/api/job-listings?status=open&search=acme").
+	client.GetJSON("/api/v1/job-listings?status=open&search=acme").
 		AssertOK().
 		AssertJSONCount("data", 1).
 		AssertJSONPath("data.0.id", int(first.ID)).
 		AssertJSONPath("data.0.title", "Backend Go Developer")
 }
 
+func TestJobListingsMutationsRequireAuthentication(t *testing.T) {
+	client := tests.New(t)
+	listing := client.Create(factories.JobListing)
+
+	client.PostJSON("/api/v1/job-listings", map[string]any{
+		"title":    "Senior Go Engineer",
+		"company":  "JobHub",
+		"location": "Jakarta",
+	}).AssertUnauthorized()
+
+	client.PatchJSON(fmt.Sprintf("/api/v1/job-listings/%d", listing.ID), map[string]any{
+		"status": "closed",
+	}).AssertUnauthorized()
+
+	client.DeleteJSON(fmt.Sprintf("/api/v1/job-listings/%d", listing.ID), nil).AssertUnauthorized()
+}
+
 func TestJobListingsCanBeCreated(t *testing.T) {
 	client := tests.New(t)
+	token := issueJobListingBearerToken(client)
 
-	res := client.PostJSON("/api/job-listings", map[string]any{
+	res := client.WithToken(token).PostJSON("/api/v1/job-listings", map[string]any{
 		"title":           "Senior Go Engineer",
 		"company":         "JobHub",
 		"location":        "Jakarta",
@@ -64,14 +83,15 @@ func TestJobListingsCanBeCreated(t *testing.T) {
 
 func TestCreatingAJobListingRequiresValidInput(t *testing.T) {
 	client := tests.New(t)
+	token := issueJobListingBearerToken(client)
 
-	client.PostJSON("/api/job-listings", map[string]any{
+	client.WithToken(token).PostJSON("/api/v1/job-listings", map[string]any{
 		"employment_type": "freelance",
 		"salary_min":      2000,
 		"salary_max":      1000,
 	}).AssertInvalid("title", "company", "location", "employment_type")
 
-	client.PostJSON("/api/job-listings", map[string]any{
+	client.WithToken(token).PostJSON("/api/v1/job-listings", map[string]any{
 		"title":      "Go Engineer",
 		"company":    "JobHub",
 		"location":   "Remote",
@@ -86,21 +106,22 @@ func TestJobListingsCanBeShownAndMissingOnesReturnNotFound(t *testing.T) {
 		j.Title = "Platform Engineer"
 	})
 
-	client.GetJSON(fmt.Sprintf("/api/job-listings/%d", listing.ID)).
+	client.GetJSON(fmt.Sprintf("/api/v1/job-listings/%d", listing.ID)).
 		AssertOK().
 		AssertJSONPath("title", "Platform Engineer")
 
-	client.GetJSON("/api/job-listings/999999").AssertNotFound()
+	client.GetJSON("/api/v1/job-listings/999999").AssertNotFound()
 }
 
 func TestJobListingsCanBePartiallyUpdated(t *testing.T) {
 	client := tests.New(t)
+	token := issueJobListingBearerToken(client)
 	listing := client.Create(factories.JobListing, func(j *models.JobListing) {
 		j.Title = "Junior Go Engineer"
 		j.Status = "open"
 	})
 
-	client.PatchJSON(fmt.Sprintf("/api/job-listings/%d", listing.ID), map[string]any{
+	client.WithToken(token).PatchJSON(fmt.Sprintf("/api/v1/job-listings/%d", listing.ID), map[string]any{
 		"status":    "closed",
 		"is_remote": true,
 	}).
@@ -122,11 +143,26 @@ func TestJobListingsCanBePartiallyUpdated(t *testing.T) {
 
 func TestJobListingsCanBeDeleted(t *testing.T) {
 	client := tests.New(t)
+	token := issueJobListingBearerToken(client)
 	listing := client.Create(factories.JobListing)
 
-	client.DeleteJSON(fmt.Sprintf("/api/job-listings/%d", listing.ID), nil).AssertNoContent()
+	client.WithToken(token).DeleteJSON(fmt.Sprintf("/api/v1/job-listings/%d", listing.ID), nil).AssertNoContent()
 
 	client.AssertDatabaseMissing("job_listings", db.Values{
 		"id": listing.ID,
 	})
+}
+
+func issueJobListingBearerToken(client *laraveltest.Client) string {
+	res := client.PostJSON("/api/v1/auth/register", map[string]any{
+		"email":    "jobwriter@example.com",
+		"password": "valid-password-1",
+	}).AssertCreated()
+
+	type envelope struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	return res.JSON[envelope]().Data.Token
 }

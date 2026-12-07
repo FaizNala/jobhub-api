@@ -29,8 +29,10 @@ func TestSwaggerDocsAreServedWhenEnabled(t *testing.T) {
 		AssertJSONPath("info.title", "JobHub API").
 		AssertJSONPath("basePath", "/api").
 		AssertJSONPath("paths./version.get.summary", "API version").
-		AssertJSONPath("paths./job-listings.get.summary", "List job listings").
-		AssertJSONPath("paths./job-listings.post.summary", "Create a job listing")
+		AssertJSONPath("paths./v1/job-listings.get.summary", "List job listings").
+		AssertJSONPath("paths./v1/job-listings.post.summary", "Create a job listing").
+		AssertJSONPath("paths./v1/auth/register.post.summary", "Register with email and password").
+		AssertJSONPath("paths./v1/auth/google.post.summary", "Authenticate with Google")
 }
 
 func TestSwaggerDocsReturnNotFoundWhenDisabled(t *testing.T) {

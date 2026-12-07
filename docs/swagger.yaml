@@ -1,5 +1,120 @@
 basePath: /api
 definitions:
+  actions.AuthResult:
+    properties:
+      subscription:
+        $ref: '#/definitions/actions.SubscriptionView'
+      token:
+        type: string
+      user:
+        $ref: '#/definitions/actions.UserView'
+      wallet:
+        $ref: '#/definitions/actions.WalletView'
+    type: object
+  actions.SubscriptionView:
+    properties:
+      current_period_end:
+        type: string
+      current_period_start:
+        type: string
+      max_context_tokens:
+        type: integer
+      plan_name:
+        type: string
+      plan_slug:
+        type: string
+      status:
+        type: string
+    type: object
+  actions.UserView:
+    properties:
+      avatar_url:
+        type: string
+      email:
+        type: string
+      email_verified_at:
+        type: string
+      id:
+        type: integer
+      linked_providers:
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+    type: object
+  actions.WalletView:
+    properties:
+      available_credits:
+        type: integer
+      available_micro_usd:
+        type: integer
+      monthly_allowance_micro_usd:
+        type: integer
+      reserved_micro_usd:
+        type: integer
+      topup_balance_micro_usd:
+        type: integer
+    type: object
+  auth.AuthDataResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.AuthResult'
+    type: object
+  auth.GoogleInput:
+    properties:
+      code:
+        type: string
+      code_verifier:
+        type: string
+      device_name:
+        type: string
+      id_token:
+        type: string
+      redirect_uri:
+        type: string
+    type: object
+  auth.LoginInput:
+    properties:
+      device_name:
+        type: string
+      email:
+        type: string
+      password:
+        type: string
+    type: object
+  auth.MessageResponse:
+    properties:
+      message:
+        example: Logged out successfully.
+        type: string
+    type: object
+  auth.OAuthInput:
+    properties:
+      code:
+        type: string
+      code_verifier:
+        type: string
+      device_name:
+        type: string
+      id_token:
+        type: string
+      provider:
+        type: string
+      redirect_uri:
+        type: string
+    type: object
+  auth.RegisterInput:
+    properties:
+      device_name:
+        type: string
+      email:
+        type: string
+      name:
+        type: string
+      password:
+        type: string
+    type: object
   joblistings.PaginatedJobListings:
     properties:
       current_page:
@@ -175,7 +290,181 @@ info:
   title: JobHub API
   version: "1.0"
 paths:
-  /job-listings:
+  /v1/auth/google:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Google credential payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/auth.GoogleInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Authenticate with Google
+      tags:
+      - Auth
+  /v1/auth/login:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Login payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/auth.LoginInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Login with email and password
+      tags:
+      - Auth
+  /v1/auth/logout:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.MessageResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Logout current token
+      tags:
+      - Auth
+  /v1/auth/logout-all:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.MessageResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Logout all devices
+      tags:
+      - Auth
+  /v1/auth/oauth:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: OAuth credential payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/auth.OAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Authenticate with OAuth provider
+      tags:
+      - Auth
+  /v1/auth/register:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Registration payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/auth.RegisterInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      summary: Register with email and password
+      tags:
+      - Auth
+  /v1/auth/session:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.AuthDataResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get active session
+      tags:
+      - Auth
+  /v1/job-listings:
     get:
       description: Returns a paginated list of job listings ordered newest first.
       parameters:
@@ -223,14 +512,20 @@ paths:
           description: Created
           schema:
             $ref: '#/definitions/models.JobListing'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
         "422":
           description: Unprocessable Entity
           schema:
             $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
       summary: Create a job listing
       tags:
       - Job Listings
-  /job-listings/{job_listing}:
+  /v1/job-listings/{job_listing}:
     delete:
       description: Deletes an existing job listing by its ID.
       parameters:
@@ -242,10 +537,16 @@ paths:
       responses:
         "204":
           description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
       summary: Delete a job listing
       tags:
       - Job Listings
@@ -294,6 +595,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.JobListing'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -302,6 +607,8 @@ paths:
           description: Unprocessable Entity
           schema:
             $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
       summary: Update a job listing
       tags:
       - Job Listings
@@ -321,4 +628,10 @@ paths:
 schemes:
 - http
 - https
+securityDefinitions:
+  BearerAuth:
+    description: 'Format: Bearer <token>'
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"
