@@ -13,8 +13,22 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/handlers/system"
 	"app/models"
 )
+
+var (
+	_ = system.ErrorResponse{}
+	_ = system.ValidationErrorResponse{}
+)
+
+type AuthDataResponse struct {
+	Data actions.AuthResult `json:"data"`
+}
+
+type MessageResponse struct {
+	Message string `json:"message" example:"Logged out successfully."`
+}
 
 type RegisterInput struct {
 	Name       string `json:"name"`
@@ -90,6 +104,16 @@ func oauthCredentialRules(idToken, code, codeVerifier, redirectURI, deviceName *
 	)
 }
 
+// Register creates a user account, provisions a baseline wallet, and issues a bearer token.
+//
+//	@Summary	Register with email and password
+//	@Tags		Auth
+//	@Accept		json
+//	@Produce	json
+//	@Param		payload	body		RegisterInput	true	"Registration payload"
+//	@Success	201		{object}	AuthDataResponse
+//	@Failure	422		{object}	system.ValidationErrorResponse
+//	@Router		/v1/auth/register [post]
 func Register(r *web.Request) *web.Response {
 	form, err := r.Validate[RegisterInput]()
 	if err != nil {
@@ -104,6 +128,17 @@ func Register(r *web.Request) *web.Response {
 	return issueSessionResponse(r, user, form.DeviceName, http.StatusCreated)
 }
 
+// Login authenticates with email and password and issues a bearer token.
+//
+//	@Summary	Login with email and password
+//	@Tags		Auth
+//	@Accept		json
+//	@Produce	json
+//	@Param		payload	body		LoginInput	true	"Login payload"
+//	@Success	200		{object}	AuthDataResponse
+//	@Failure	422		{object}	system.ValidationErrorResponse
+//	@Failure	429		{object}	system.ErrorResponse
+//	@Router		/v1/auth/login [post]
 func Login(r *web.Request) *web.Response {
 	form, err := r.Validate[LoginInput]()
 	if err != nil {
@@ -133,6 +168,18 @@ func Login(r *web.Request) *web.Response {
 	return issueSessionResponse(r, user, form.DeviceName, http.StatusOK)
 }
 
+// Google authenticates or registers a user via Google ID token or authorization code.
+//
+//	@Summary	Authenticate with Google
+//	@Tags		Auth
+//	@Accept		json
+//	@Produce	json
+//	@Param		payload	body		GoogleInput	true	"Google credential payload"
+//	@Success	200		{object}	AuthDataResponse
+//	@Success	201		{object}	AuthDataResponse
+//	@Failure	422		{object}	system.ValidationErrorResponse
+//	@Failure	503		{object}	system.ErrorResponse
+//	@Router		/v1/auth/google [post]
 func Google(r *web.Request) *web.Response {
 	form, err := r.Validate[GoogleInput]()
 	if err != nil {
@@ -147,6 +194,18 @@ func Google(r *web.Request) *web.Response {
 	}, form.DeviceName)
 }
 
+// OAuth authenticates or registers a user via a named OAuth provider.
+//
+//	@Summary	Authenticate with OAuth provider
+//	@Tags		Auth
+//	@Accept		json
+//	@Produce	json
+//	@Param		payload	body		OAuthInput	true	"OAuth credential payload"
+//	@Success	200		{object}	AuthDataResponse
+//	@Success	201		{object}	AuthDataResponse
+//	@Failure	422		{object}	system.ValidationErrorResponse
+//	@Failure	503		{object}	system.ErrorResponse
+//	@Router		/v1/auth/oauth [post]
 func OAuth(r *web.Request) *web.Response {
 	form, err := r.Validate[OAuthInput]()
 	if err != nil {
@@ -161,6 +220,15 @@ func OAuth(r *web.Request) *web.Response {
 	}, form.DeviceName)
 }
 
+// Session returns the authenticated user profile, active subscription, and credit wallet.
+//
+//	@Summary	Get active session
+//	@Tags		Auth
+//	@Security	BearerAuth
+//	@Produce	json
+//	@Success	200	{object}	AuthDataResponse
+//	@Failure	401	{object}	system.ErrorResponse
+//	@Router		/v1/auth/session [get]
 func Session(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	payload, err := actions.BuildAuthResult(r, user, "")
@@ -171,6 +239,15 @@ func Session(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{"data": payload})
 }
 
+// Logout revokes the current bearer token.
+//
+//	@Summary	Logout current token
+//	@Tags		Auth
+//	@Security	BearerAuth
+//	@Produce	json
+//	@Success	200	{object}	MessageResponse
+//	@Failure	401	{object}	system.ErrorResponse
+//	@Router		/v1/auth/logout [post]
 func Logout(r *web.Request) *web.Response {
 	if err := actions.RevokeAccessToken(r, r.BearerToken()); err != nil {
 		return web.Fail(err)
@@ -179,6 +256,15 @@ func Logout(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{"message": "Logged out successfully."})
 }
 
+// LogoutAll revokes all active bearer tokens for the current user.
+//
+//	@Summary	Logout all devices
+//	@Tags		Auth
+//	@Security	BearerAuth
+//	@Produce	json
+//	@Success	200	{object}	MessageResponse
+//	@Failure	401	{object}	system.ErrorResponse
+//	@Router		/v1/auth/logout-all [post]
 func LogoutAll(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	if err := actions.RevokeAllUserTokens(r, user.ID); err != nil {
