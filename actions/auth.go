@@ -236,7 +236,7 @@ func BuildAuthResult(ctx context.Context, user *models.User, token string) (Auth
 			CurrentPeriodStart: sub.CurrentPeriodStart,
 			CurrentPeriodEnd:   sub.CurrentPeriodEnd,
 		}
-	} else if err != nil && !db.IsNotFound(err) {
+	} else if !db.IsNotFound(err) {
 		return AuthResult{}, fmt.Errorf("load subscription: %w", err)
 	}
 
@@ -251,7 +251,7 @@ func BuildAuthResult(ctx context.Context, user *models.User, token string) (Auth
 			AvailableMicroUSD:        wallet.AvailableMicroUSD(),
 			AvailableCredits:         wallet.AvailableCredits(),
 		}
-	} else if err != nil && !db.IsNotFound(err) {
+	} else if !db.IsNotFound(err) {
 		return AuthResult{}, fmt.Errorf("load credit wallet: %w", err)
 	}
 

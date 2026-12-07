@@ -7,7 +7,13 @@ import (
 	"go.laravel.com/routing"
 
 	"app/handlers/apitokens"
+	"app/handlers/atsmatches"
 	authhandler "app/handlers/auth"
+	"app/handlers/cvprofiles"
+	"app/handlers/jobs"
+	"app/handlers/pipeline"
+	"app/handlers/pipelinenotes"
+	"app/handlers/pipelinestages"
 	"app/handlers/system"
 )
 
@@ -23,10 +29,33 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Post("/oauth", authhandler.OAuth).Middleware(middleware.ThrottlePerMinute(20))
 	})
 
+	v1.Get("/jobs", jobs.Index).Name("jobs.index")
+	v1.Get("/jobs/{vacancy}", jobs.Show).Name("jobs.show")
+
 	protected := v1.Middleware(auth.Via(apitokens.User), middleware.ThrottlePerMinute(60))
 	protected.Prefix("/auth").Group(func(route *routing.Router) {
 		route.Get("/session", authhandler.Session)
 		route.Post("/logout", authhandler.Logout)
 		route.Post("/logout-all", authhandler.LogoutAll)
+	})
+
+	protected.Post("/jobs", jobs.Store).Name("jobs.store")
+	protected.Put("/jobs/{vacancy}", jobs.Update).Name("jobs.update")
+	protected.Patch("/jobs/{vacancy}", jobs.Update)
+	protected.Delete("/jobs/{vacancy}", jobs.Destroy).Name("jobs.destroy")
+
+	protected.Prefix("/pipeline").Group(func(route *routing.Router) {
+		route.Get("/", pipeline.Index).Name("pipeline.index")
+		route.Post("/", pipeline.Store).Name("pipeline.store")
+		route.Get("/{item}", pipeline.Show).Name("pipeline.show")
+		route.Put("/{item}/stage", pipelinestages.Update).Name("pipeline.stage.update")
+		route.Post("/{item}/notes", pipelinenotes.Store).Name("pipeline.notes.store")
+		route.Delete("/{item}", pipeline.Destroy).Name("pipeline.destroy")
+	})
+
+	protected.Prefix("/cv").Group(func(route *routing.Router) {
+		route.Get("/profile", cvprofiles.Show).Name("cv.profile.show")
+		route.Put("/profile", cvprofiles.Update).Name("cv.profile.update")
+		route.Post("/calculate-ats", atsmatches.Store).Name("cv.calculate-ats")
 	})
 }
