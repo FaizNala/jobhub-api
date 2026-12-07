@@ -12,10 +12,15 @@ type User struct {
 	Name            string     `json:"name"`
 	Email           string     `json:"email"`
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
-	Password        string     `json:"-"`
+	Password        *string    `json:"-"`
 	RememberToken   *string    `json:"-"`
+	AvatarURL       *string    `json:"avatar_url"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+
+	OAuthAccounts []OAuthAccount    `json:"oauth_accounts,omitzero" model:"has_many"`
+	Subscription  *UserSubscription `json:"subscription,omitzero" model:"has_one"`
+	CreditWallet  *CreditWallet     `json:"credit_wallet,omitzero" model:"has_one"`
 }
 
 func CurrentUser(ctx context.Context) *User {
