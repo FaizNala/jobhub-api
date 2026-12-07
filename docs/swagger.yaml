@@ -56,6 +56,39 @@ definitions:
       topup_balance_micro_usd:
         type: integer
     type: object
+  ats.MatchResult:
+    properties:
+      matched_keywords:
+        items:
+          type: string
+        type: array
+      missing_keywords:
+        items:
+          type: string
+        type: array
+      score:
+        type: integer
+      suggestions:
+        items:
+          type: string
+        type: array
+    type: object
+  atsmatches.ATSResponse:
+    properties:
+      data:
+        $ref: '#/definitions/ats.MatchResult'
+    type: object
+  atsmatches.CalculateInput:
+    properties:
+      job_id:
+        type: integer
+      target_requirements:
+        items:
+          type: string
+        type: array
+      vacancy_id:
+        type: integer
+    type: object
   auth.AuthDataResponse:
     properties:
       data:
@@ -115,6 +148,497 @@ definitions:
       password:
         type: string
     type: object
+  cvprofiles.ProfileResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.CandidateProfile'
+    type: object
+  cvprofiles.UpdateProfileInput:
+    properties:
+      certifications:
+        $ref: '#/definitions/validation.Sometimes-array_models_CertificationItem'
+      contact:
+        $ref: '#/definitions/validation.Sometimes-models_ContactInfo'
+      education:
+        $ref: '#/definitions/validation.Sometimes-array_models_EducationItem'
+      experiences:
+        $ref: '#/definitions/validation.Sometimes-array_models_WorkExperience'
+      full_name:
+        $ref: '#/definitions/validation.Sometimes-string'
+      hard_skills:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      headline:
+        $ref: '#/definitions/validation.Sometimes-string'
+      location:
+        $ref: '#/definitions/validation.Sometimes-string'
+      organizations:
+        $ref: '#/definitions/validation.Sometimes-array_models_OrganizationItem'
+      preferences:
+        $ref: '#/definitions/validation.Sometimes-models_JobPreferences'
+      projects:
+        $ref: '#/definitions/validation.Sometimes-array_models_ProjectItem'
+      skills:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      soft_skills:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      summary:
+        $ref: '#/definitions/validation.Sometimes-string'
+    type: object
+  db.JSON-array_models_CertificationItem:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.CertificationItem'
+        type: array
+    type: object
+  db.JSON-array_models_EducationItem:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.EducationItem'
+        type: array
+    type: object
+  db.JSON-array_models_InterviewStage:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.InterviewStage'
+        type: array
+    type: object
+  db.JSON-array_models_OrganizationItem:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.OrganizationItem'
+        type: array
+    type: object
+  db.JSON-array_models_ProjectItem:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.ProjectItem'
+        type: array
+    type: object
+  db.JSON-array_models_WorkExperience:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.WorkExperience'
+        type: array
+    type: object
+  db.JSON-array_string:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          type: string
+        type: array
+    type: object
+  db.JSON-models_ContactInfo:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.ContactInfo'
+        description: V is the underlying Go value stored as JSON.
+    type: object
+  db.JSON-models_JobPreferences:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.JobPreferences'
+        description: V is the underlying Go value stored as JSON.
+    type: object
+  jobs.InterviewStageInput:
+    properties:
+      color_variant:
+        type: string
+      description:
+        type: string
+      duration:
+        type: string
+      stage_number:
+        type: integer
+      title:
+        type: string
+    type: object
+  jobs.JobInput:
+    properties:
+      brand_color:
+        type: string
+      card_variant:
+        type: string
+      category:
+        type: string
+      company:
+        type: string
+      company_initial:
+        type: string
+      description:
+        type: string
+      employment_type:
+        type: string
+      interview_stages:
+        items:
+          $ref: '#/definitions/jobs.InterviewStageInput'
+        type: array
+      is_featured:
+        type: boolean
+      location:
+        type: string
+      posted_at:
+        type: string
+      requirements:
+        items:
+          type: string
+        type: array
+      salary:
+        type: string
+      tags:
+        items:
+          type: string
+        type: array
+      title:
+        type: string
+      workplace_type:
+        type: string
+    type: object
+  jobs.UpdateJobInput:
+    properties:
+      brand_color:
+        $ref: '#/definitions/validation.Sometimes-string'
+      card_variant:
+        $ref: '#/definitions/validation.Sometimes-string'
+      category:
+        $ref: '#/definitions/validation.Sometimes-string'
+      company:
+        $ref: '#/definitions/validation.Sometimes-string'
+      company_initial:
+        $ref: '#/definitions/validation.Sometimes-string'
+      description:
+        $ref: '#/definitions/validation.Sometimes-string'
+      employment_type:
+        $ref: '#/definitions/validation.Sometimes-string'
+      interview_stages:
+        $ref: '#/definitions/validation.Sometimes-array_jobs_InterviewStageInput'
+      is_featured:
+        $ref: '#/definitions/validation.Sometimes-bool'
+      location:
+        $ref: '#/definitions/validation.Sometimes-string'
+      posted_at:
+        $ref: '#/definitions/validation.Sometimes-string'
+      requirements:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      salary:
+        $ref: '#/definitions/validation.Sometimes-string'
+      tags:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      title:
+        $ref: '#/definitions/validation.Sometimes-string'
+      workplace_type:
+        $ref: '#/definitions/validation.Sometimes-string'
+    type: object
+  jobs.VacanciesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.Vacancy'
+        type: array
+    type: object
+  jobs.VacancyResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.Vacancy'
+    type: object
+  models.CandidateProfile:
+    properties:
+      certifications:
+        $ref: '#/definitions/db.JSON-array_models_CertificationItem'
+      contact:
+        $ref: '#/definitions/db.JSON-models_ContactInfo'
+      created_at:
+        type: string
+      education:
+        $ref: '#/definitions/db.JSON-array_models_EducationItem'
+      experiences:
+        $ref: '#/definitions/db.JSON-array_models_WorkExperience'
+      full_name:
+        type: string
+      hard_skills:
+        $ref: '#/definitions/db.JSON-array_string'
+      headline:
+        type: string
+      id:
+        type: integer
+      location:
+        type: string
+      organizations:
+        $ref: '#/definitions/db.JSON-array_models_OrganizationItem'
+      preferences:
+        $ref: '#/definitions/db.JSON-models_JobPreferences'
+      projects:
+        $ref: '#/definitions/db.JSON-array_models_ProjectItem'
+      skills:
+        $ref: '#/definitions/db.JSON-array_string'
+      soft_skills:
+        $ref: '#/definitions/db.JSON-array_string'
+      summary:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  models.CertificationItem:
+    properties:
+      credential_url:
+        type: string
+      id:
+        type: string
+      issue_date:
+        type: string
+      issuer:
+        type: string
+      name:
+        type: string
+    type: object
+  models.ContactInfo:
+    properties:
+      email:
+        type: string
+      github:
+        type: string
+      linkedin:
+        type: string
+      location:
+        type: string
+      phone:
+        type: string
+      portfolio:
+        type: string
+    type: object
+  models.EducationItem:
+    properties:
+      degree:
+        type: string
+      field:
+        type: string
+      gpa:
+        type: string
+      highlights:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      school:
+        type: string
+      year:
+        type: string
+    type: object
+  models.InterviewStage:
+    properties:
+      color_variant:
+        type: string
+      description:
+        type: string
+      duration:
+        type: string
+      stage_number:
+        type: integer
+      title:
+        type: string
+    type: object
+  models.JobPreferences:
+    properties:
+      min_compensation:
+        type: string
+      target_locations:
+        items:
+          type: string
+        type: array
+      target_roles:
+        items:
+          type: string
+        type: array
+      work_models:
+        items:
+          type: string
+        type: array
+    type: object
+  models.OrganizationItem:
+    properties:
+      description:
+        type: string
+      highlights:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      organization:
+        type: string
+      period:
+        type: string
+      role:
+        type: string
+    type: object
+  models.PipelineItem:
+    properties:
+      applied_date:
+        type: string
+      ats_score:
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      next_interview_date:
+        type: string
+      notes:
+        $ref: '#/definitions/db.JSON-array_string'
+      stage:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+      vacancy:
+        $ref: '#/definitions/models.Vacancy'
+      vacancy_id:
+        type: integer
+    type: object
+  models.ProjectItem:
+    properties:
+      description:
+        type: string
+      highlights:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      name:
+        type: string
+      overview:
+        type: string
+      period:
+        type: string
+      role:
+        type: string
+      tech_stack:
+        items:
+          type: string
+        type: array
+      url:
+        type: string
+    type: object
+  models.Vacancy:
+    properties:
+      brand_color:
+        type: string
+      card_variant:
+        type: string
+      category:
+        type: string
+      company:
+        type: string
+      company_initial:
+        type: string
+      created_at:
+        type: string
+      description:
+        type: string
+      employment_type:
+        type: string
+      external_id:
+        type: string
+      id:
+        type: integer
+      interview_stages:
+        $ref: '#/definitions/db.JSON-array_models_InterviewStage'
+      is_active:
+        type: boolean
+      is_featured:
+        type: boolean
+      location:
+        type: string
+      posted_at:
+        type: string
+      raw_url:
+        type: string
+      requirements:
+        $ref: '#/definitions/db.JSON-array_string'
+      salary:
+        type: string
+      source_provider:
+        type: string
+      tags:
+        $ref: '#/definitions/db.JSON-array_string'
+      title:
+        type: string
+      updated_at:
+        type: string
+      workplace_type:
+        type: string
+    type: object
+  models.WorkExperience:
+    properties:
+      company:
+        type: string
+      highlights:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      location:
+        type: string
+      period:
+        type: string
+      role:
+        type: string
+    type: object
+  pipeline.PipelineItemResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.PipelineItem'
+    type: object
+  pipeline.PipelineListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.PipelineItem'
+        type: array
+    type: object
+  pipeline.StoreInput:
+    properties:
+      job_id:
+        type: integer
+      notes:
+        items:
+          type: string
+        type: array
+      stage:
+        type: string
+      vacancy_id:
+        type: integer
+    type: object
+  pipelinenotes.NoteInput:
+    properties:
+      note:
+        type: string
+    type: object
+  pipelinestages.StageInput:
+    properties:
+      stage:
+        type: string
+    type: object
   system.ErrorResponse:
     properties:
       message:
@@ -137,6 +661,97 @@ definitions:
     properties:
       laravel:
         example: 0.1.1
+        type: string
+    type: object
+  validation.Sometimes-array_jobs_InterviewStageInput:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/jobs.InterviewStageInput'
+        type: array
+    type: object
+  validation.Sometimes-array_models_CertificationItem:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/models.CertificationItem'
+        type: array
+    type: object
+  validation.Sometimes-array_models_EducationItem:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/models.EducationItem'
+        type: array
+    type: object
+  validation.Sometimes-array_models_OrganizationItem:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/models.OrganizationItem'
+        type: array
+    type: object
+  validation.Sometimes-array_models_ProjectItem:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/models.ProjectItem'
+        type: array
+    type: object
+  validation.Sometimes-array_models_WorkExperience:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/models.WorkExperience'
+        type: array
+    type: object
+  validation.Sometimes-array_string:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          type: string
+        type: array
+    type: object
+  validation.Sometimes-bool:
+    properties:
+      present:
+        type: boolean
+      value:
+        type: boolean
+    type: object
+  validation.Sometimes-models_ContactInfo:
+    properties:
+      present:
+        type: boolean
+      value:
+        $ref: '#/definitions/models.ContactInfo'
+    type: object
+  validation.Sometimes-models_JobPreferences:
+    properties:
+      present:
+        type: boolean
+      value:
+        $ref: '#/definitions/models.JobPreferences'
+    type: object
+  validation.Sometimes-string:
+    properties:
+      present:
+        type: boolean
+      value:
         type: string
     type: object
 info:
@@ -319,6 +934,424 @@ paths:
       summary: Get active session
       tags:
       - Auth
+  /v1/cv/calculate-ats:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Target vacancy or requirements
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/atsmatches.CalculateInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/atsmatches.ATSResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Calculate deterministic ATS match score
+      tags:
+      - CV Studio
+  /v1/cv/profile:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cvprofiles.ProfileResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get candidate CV profile
+      tags:
+      - CV Studio
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Candidate profile fields
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/cvprofiles.UpdateProfileInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cvprofiles.ProfileResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update candidate CV profile
+      tags:
+      - CV Studio
+  /v1/jobs:
+    get:
+      parameters:
+      - description: Category filter (all, remote, tech, design, finance)
+        in: query
+        name: category
+        type: string
+      - description: Search by title, company, or location
+        in: query
+        name: search
+        type: string
+      - description: Max items (1-100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/jobs.VacanciesResponse'
+      summary: List job vacancies
+      tags:
+      - Jobs
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Vacancy payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/jobs.JobInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/jobs.VacancyResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a job vacancy
+      tags:
+      - Jobs
+  /v1/jobs/{vacancy}:
+    delete:
+      parameters:
+      - description: Vacancy ID
+        in: path
+        name: vacancy
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a job vacancy
+      tags:
+      - Jobs
+    get:
+      parameters:
+      - description: Vacancy ID
+        in: path
+        name: vacancy
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/jobs.VacancyResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Show a job vacancy
+      tags:
+      - Jobs
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Vacancy ID
+        in: path
+        name: vacancy
+        required: true
+        type: integer
+      - description: Fields to update
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/jobs.UpdateJobInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/jobs.VacancyResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update a job vacancy
+      tags:
+      - Jobs
+  /v1/pipeline:
+    get:
+      parameters:
+      - description: Stage filter
+        in: query
+        name: stage
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pipeline.PipelineListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List pipeline items
+      tags:
+      - Pipeline
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Pipeline item payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/pipeline.StoreInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pipeline.PipelineItemResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/pipeline.PipelineItemResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Add vacancy to pipeline
+      tags:
+      - Pipeline
+  /v1/pipeline/{item}:
+    delete:
+      parameters:
+      - description: Pipeline item ID
+        in: path
+        name: item
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove pipeline item
+      tags:
+      - Pipeline
+    get:
+      parameters:
+      - description: Pipeline item ID
+        in: path
+        name: item
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pipeline.PipelineItemResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Show a pipeline item
+      tags:
+      - Pipeline
+  /v1/pipeline/{item}/notes:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Pipeline item ID
+        in: path
+        name: item
+        required: true
+        type: integer
+      - description: Note text
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/pipelinenotes.NoteInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pipeline.PipelineItemResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Add pipeline note
+      tags:
+      - Pipeline
+  /v1/pipeline/{item}/stage:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Pipeline item ID
+        in: path
+        name: item
+        required: true
+        type: integer
+      - description: Target stage
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/pipelinestages.StageInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pipeline.PipelineItemResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update pipeline stage
+      tags:
+      - Pipeline
   /version:
     get:
       description: Returns the installed Laravel for Go framework version.

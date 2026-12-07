@@ -288,6 +288,671 @@
                 ]
             }
         },
+        "/v1/cv/calculate-ats": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Calculate deterministic ATS match score",
+                "parameters": [
+                    {
+                        "description": "Target vacancy or requirements",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/atsmatches.CalculateInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/atsmatches.ATSResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/cv/profile": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Get candidate CV profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cvprofiles.ProfileResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Update candidate CV profile",
+                "parameters": [
+                    {
+                        "description": "Candidate profile fields",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cvprofiles.UpdateProfileInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cvprofiles.ProfileResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/jobs": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "List job vacancies",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Category filter (all, remote, tech, design, finance)",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by title, company, or location",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max items (1-100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.VacanciesResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "Create a job vacancy",
+                "parameters": [
+                    {
+                        "description": "Vacancy payload",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/jobs.JobInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.VacancyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/jobs/{vacancy}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "Show a job vacancy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Vacancy ID",
+                        "name": "vacancy",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.VacancyResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "Update a job vacancy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Vacancy ID",
+                        "name": "vacancy",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to update",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/jobs.UpdateJobInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.VacancyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "Delete a job vacancy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Vacancy ID",
+                        "name": "vacancy",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/pipeline": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "List pipeline items",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Stage filter",
+                        "name": "stage",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineListResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "Add vacancy to pipeline",
+                "parameters": [
+                    {
+                        "description": "Pipeline item payload",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.StoreInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineItemResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineItemResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/pipeline/{item}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "Show a pipeline item",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pipeline item ID",
+                        "name": "item",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineItemResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "Remove pipeline item",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pipeline item ID",
+                        "name": "item",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/pipeline/{item}/notes": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "Add pipeline note",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pipeline item ID",
+                        "name": "item",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Note text",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/pipelinenotes.NoteInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineItemResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/pipeline/{item}/stage": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "Update pipeline stage",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pipeline item ID",
+                        "name": "item",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Target stage",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/pipelinestages.StageInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineItemResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/version": {
             "get": {
                 "description": "Returns the installed Laravel for Go framework version.",
@@ -396,6 +1061,57 @@
                 }
             }
         },
+        "ats.MatchResult": {
+            "type": "object",
+            "properties": {
+                "matched_keywords": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "missing_keywords": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "score": {
+                    "type": "integer"
+                },
+                "suggestions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "atsmatches.ATSResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/ats.MatchResult"
+                }
+            }
+        },
+        "atsmatches.CalculateInput": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "integer"
+                },
+                "target_requirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "auth.AuthDataResponse": {
             "type": "object",
             "properties": {
@@ -487,6 +1203,759 @@
                 }
             }
         },
+        "cvprofiles.ProfileResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.CandidateProfile"
+                }
+            }
+        },
+        "cvprofiles.UpdateProfileInput": {
+            "type": "object",
+            "properties": {
+                "certifications": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_CertificationItem"
+                },
+                "contact": {
+                    "$ref": "#/definitions/validation.Sometimes-models_ContactInfo"
+                },
+                "education": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_EducationItem"
+                },
+                "experiences": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_WorkExperience"
+                },
+                "full_name": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "hard_skills": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "headline": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "location": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "organizations": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_OrganizationItem"
+                },
+                "preferences": {
+                    "$ref": "#/definitions/validation.Sometimes-models_JobPreferences"
+                },
+                "projects": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_ProjectItem"
+                },
+                "skills": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "soft_skills": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "summary": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                }
+            }
+        },
+        "db.JSON-array_models_CertificationItem": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CertificationItem"
+                    }
+                }
+            }
+        },
+        "db.JSON-array_models_EducationItem": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EducationItem"
+                    }
+                }
+            }
+        },
+        "db.JSON-array_models_InterviewStage": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.InterviewStage"
+                    }
+                }
+            }
+        },
+        "db.JSON-array_models_OrganizationItem": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.OrganizationItem"
+                    }
+                }
+            }
+        },
+        "db.JSON-array_models_ProjectItem": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.ProjectItem"
+                    }
+                }
+            }
+        },
+        "db.JSON-array_models_WorkExperience": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.WorkExperience"
+                    }
+                }
+            }
+        },
+        "db.JSON-array_string": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "db.JSON-models_ContactInfo": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.ContactInfo"
+                        }
+                    ]
+                }
+            }
+        },
+        "db.JSON-models_JobPreferences": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.JobPreferences"
+                        }
+                    ]
+                }
+            }
+        },
+        "jobs.InterviewStageInput": {
+            "type": "object",
+            "properties": {
+                "color_variant": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "duration": {
+                    "type": "string"
+                },
+                "stage_number": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "jobs.JobInput": {
+            "type": "object",
+            "properties": {
+                "brand_color": {
+                    "type": "string"
+                },
+                "card_variant": {
+                    "type": "string"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "company": {
+                    "type": "string"
+                },
+                "company_initial": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "employment_type": {
+                    "type": "string"
+                },
+                "interview_stages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/jobs.InterviewStageInput"
+                    }
+                },
+                "is_featured": {
+                    "type": "boolean"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "posted_at": {
+                    "type": "string"
+                },
+                "requirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "salary": {
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                },
+                "workplace_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "jobs.UpdateJobInput": {
+            "type": "object",
+            "properties": {
+                "brand_color": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "card_variant": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "category": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "company": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "company_initial": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "description": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "employment_type": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "interview_stages": {
+                    "$ref": "#/definitions/validation.Sometimes-array_jobs_InterviewStageInput"
+                },
+                "is_featured": {
+                    "$ref": "#/definitions/validation.Sometimes-bool"
+                },
+                "location": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "posted_at": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "requirements": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "salary": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "tags": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "title": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "workplace_type": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                }
+            }
+        },
+        "jobs.VacanciesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Vacancy"
+                    }
+                }
+            }
+        },
+        "jobs.VacancyResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.Vacancy"
+                }
+            }
+        },
+        "models.CandidateProfile": {
+            "type": "object",
+            "properties": {
+                "certifications": {
+                    "$ref": "#/definitions/db.JSON-array_models_CertificationItem"
+                },
+                "contact": {
+                    "$ref": "#/definitions/db.JSON-models_ContactInfo"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "education": {
+                    "$ref": "#/definitions/db.JSON-array_models_EducationItem"
+                },
+                "experiences": {
+                    "$ref": "#/definitions/db.JSON-array_models_WorkExperience"
+                },
+                "full_name": {
+                    "type": "string"
+                },
+                "hard_skills": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "headline": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "organizations": {
+                    "$ref": "#/definitions/db.JSON-array_models_OrganizationItem"
+                },
+                "preferences": {
+                    "$ref": "#/definitions/db.JSON-models_JobPreferences"
+                },
+                "projects": {
+                    "$ref": "#/definitions/db.JSON-array_models_ProjectItem"
+                },
+                "skills": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "soft_skills": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.CertificationItem": {
+            "type": "object",
+            "properties": {
+                "credential_url": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "issue_date": {
+                    "type": "string"
+                },
+                "issuer": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.ContactInfo": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "github": {
+                    "type": "string"
+                },
+                "linkedin": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "phone": {
+                    "type": "string"
+                },
+                "portfolio": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.EducationItem": {
+            "type": "object",
+            "properties": {
+                "degree": {
+                    "type": "string"
+                },
+                "field": {
+                    "type": "string"
+                },
+                "gpa": {
+                    "type": "string"
+                },
+                "highlights": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "school": {
+                    "type": "string"
+                },
+                "year": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.InterviewStage": {
+            "type": "object",
+            "properties": {
+                "color_variant": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "duration": {
+                    "type": "string"
+                },
+                "stage_number": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.JobPreferences": {
+            "type": "object",
+            "properties": {
+                "min_compensation": {
+                    "type": "string"
+                },
+                "target_locations": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "target_roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "work_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "models.OrganizationItem": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "highlights": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "organization": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.PipelineItem": {
+            "type": "object",
+            "properties": {
+                "applied_date": {
+                    "type": "string"
+                },
+                "ats_score": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "next_interview_date": {
+                    "type": "string"
+                },
+                "notes": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "stage": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "vacancy": {
+                    "$ref": "#/definitions/models.Vacancy"
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.ProjectItem": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "highlights": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "overview": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "tech_stack": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.Vacancy": {
+            "type": "object",
+            "properties": {
+                "brand_color": {
+                    "type": "string"
+                },
+                "card_variant": {
+                    "type": "string"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "company": {
+                    "type": "string"
+                },
+                "company_initial": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "employment_type": {
+                    "type": "string"
+                },
+                "external_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "interview_stages": {
+                    "$ref": "#/definitions/db.JSON-array_models_InterviewStage"
+                },
+                "is_active": {
+                    "type": "boolean"
+                },
+                "is_featured": {
+                    "type": "boolean"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "posted_at": {
+                    "type": "string"
+                },
+                "raw_url": {
+                    "type": "string"
+                },
+                "requirements": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "salary": {
+                    "type": "string"
+                },
+                "source_provider": {
+                    "type": "string"
+                },
+                "tags": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "workplace_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.WorkExperience": {
+            "type": "object",
+            "properties": {
+                "company": {
+                    "type": "string"
+                },
+                "highlights": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "pipeline.PipelineItemResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.PipelineItem"
+                }
+            }
+        },
+        "pipeline.PipelineListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.PipelineItem"
+                    }
+                }
+            }
+        },
+        "pipeline.StoreInput": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "integer"
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "stage": {
+                    "type": "string"
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "pipelinenotes.NoteInput": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "type": "string"
+                }
+            }
+        },
+        "pipelinestages.StageInput": {
+            "type": "object",
+            "properties": {
+                "stage": {
+                    "type": "string"
+                }
+            }
+        },
         "system.ErrorResponse": {
             "type": "object",
             "properties": {
@@ -520,6 +1989,148 @@
                 "laravel": {
                     "type": "string",
                     "example": "0.1.1"
+                }
+            }
+        },
+        "validation.Sometimes-array_jobs_InterviewStageInput": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/jobs.InterviewStageInput"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_models_CertificationItem": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CertificationItem"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_models_EducationItem": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EducationItem"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_models_OrganizationItem": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.OrganizationItem"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_models_ProjectItem": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.ProjectItem"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_models_WorkExperience": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.WorkExperience"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_string": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-bool": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "validation.Sometimes-models_ContactInfo": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "$ref": "#/definitions/models.ContactInfo"
+                }
+            }
+        },
+        "validation.Sometimes-models_JobPreferences": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "$ref": "#/definitions/models.JobPreferences"
+                }
+            }
+        },
+        "validation.Sometimes-string": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "string"
                 }
             }
         }
