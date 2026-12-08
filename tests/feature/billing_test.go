@@ -20,7 +20,7 @@ import (
 
 	"app/app/billing"
 	"app/database/factories"
-	"app/handlers/apitokens"
+	authhandler "app/handlers/auth"
 	"app/jobs"
 	"app/models"
 	"app/tests"
@@ -321,7 +321,7 @@ func TestHasCreditsMiddlewareReturns402WhenWalletEmpty(t *testing.T) {
 			origAPI(r, cfg)
 			r.Get("/v1/test-ai-guard", func(req *web.Request) *web.Response {
 				return web.JSON(map[string]any{"ok": true})
-			}).Middleware(auth.Via(apitokens.User), billing.HasCredits{MinMicroUSD: 1000})
+			}).Middleware(auth.Via(authhandler.ResolveTokenUser), billing.HasCredits{MinMicroUSD: 1000})
 		}
 	}))
 

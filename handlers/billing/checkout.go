@@ -1,4 +1,4 @@
-package billingcheckouts
+package billing
 
 import (
 	"errors"
@@ -8,12 +8,9 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/app/billing"
-	"app/handlers/system"
+	appbilling "app/app/billing"
 	"app/models"
 )
-
-var _ = system.ValidationErrorResponse{}
 
 type CheckoutInput struct {
 	Kind           string `json:"kind"`
@@ -33,7 +30,7 @@ type CheckoutResponse struct {
 	Data models.PaymentTransaction `json:"data"`
 }
 
-// Store creates an idempotent payment checkout session for a plan upgrade or credit top-up package.
+// Checkout creates an idempotent payment checkout session for a plan upgrade or credit top-up package.
 //
 //	@Summary	Create billing checkout session
 //	@Tags		Billing
@@ -47,25 +44,25 @@ type CheckoutResponse struct {
 //	@Failure	404		{object}	system.ErrorResponse
 //	@Failure	422		{object}	system.ValidationErrorResponse
 //	@Router		/v1/billing/checkout [post]
-func Store(r *web.Request) *web.Response {
+func Checkout(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	form, err := r.Validate[CheckoutInput]()
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	tx, created, err := billing.CreateCheckout(r, billing.CheckoutParams{
+	tx, created, err := appbilling.CreateCheckout(r, appbilling.CheckoutParams{
 		User:           user,
 		Kind:           form.Kind,
 		TargetSlug:     form.TargetSlug,
 		IdempotencyKey: form.IdempotencyKey,
 	})
 	if err != nil {
-		if errors.Is(err, billing.ErrTargetNotFound) {
+		if errors.Is(err, appbilling.ErrTargetNotFound) {
 			return web.JSON(map[string]any{"message": "Requested plan or top-up package not found."}).
 				WithStatus(http.StatusNotFound)
 		}
-		if errors.Is(err, billing.ErrUnsupportedKind) {
+		if errors.Is(err, appbilling.ErrUnsupportedKind) {
 			return web.Invalid("kind", "Unsupported checkout kind.")
 		}
 		return web.Fail(err)

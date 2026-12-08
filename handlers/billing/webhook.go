@@ -1,4 +1,4 @@
-package billingwebhooks
+package billing
 
 import (
 	"encoding/json"
@@ -8,13 +8,10 @@ import (
 
 	"go.laravel.com/web"
 
-	"app/app/billing"
-	"app/handlers/system"
+	appbilling "app/app/billing"
 	"app/models"
 	"app/services"
 )
-
-var _ = system.ErrorResponse{}
 
 type WebhookPayload struct {
 	ExternalOrderID string `json:"external_order_id"`
@@ -28,7 +25,7 @@ type WebhookResponse struct {
 	} `json:"data"`
 }
 
-// Store verifies provider webhook HMAC signature and idempotently settles payment transactions.
+// Webhook verifies provider webhook HMAC signature and idempotently settles payment transactions.
 //
 //	@Summary	Handle payment gateway webhook
 //	@Tags		Billing
@@ -42,7 +39,7 @@ type WebhookResponse struct {
 //	@Failure	404					{object}	system.ErrorResponse
 //	@Failure	422					{object}	system.ValidationErrorResponse
 //	@Router		/v1/billing/webhook/{provider} [post]
-func Store(r *web.Request) *web.Response {
+func Webhook(r *web.Request) *web.Response {
 	rawBody, err := io.ReadAll(r.Body)
 	if err != nil {
 		return web.Fail(err)
@@ -50,7 +47,7 @@ func Store(r *web.Request) *web.Response {
 
 	secret := services.From(r).Billing.WebhookSecret
 	sig := r.Header.Get("X-JobHub-Signature")
-	if !billing.VerifyWebhookSignature(secret, sig, rawBody) {
+	if !appbilling.VerifyWebhookSignature(secret, sig, rawBody) {
 		return web.JSON(map[string]any{"message": "Invalid webhook signature."}).
 			WithStatus(http.StatusUnauthorized)
 	}
@@ -66,14 +63,14 @@ func Store(r *web.Request) *web.Response {
 	var rawMap map[string]any
 	_ = json.Unmarshal(rawBody, &rawMap)
 
-	tx, credited, err := billing.SettlePaymentWebhook(r, billing.WebhookEvent{
+	tx, credited, err := appbilling.SettlePaymentWebhook(r, appbilling.WebhookEvent{
 		Provider:        r.PathValue("provider"),
 		ExternalOrderID: parsed.ExternalOrderID,
 		Status:          parsed.Status,
 		RawPayload:      rawMap,
 	})
 	if err != nil {
-		if errors.Is(err, billing.ErrTransactionNotFound) {
+		if errors.Is(err, appbilling.ErrTransactionNotFound) {
 			return web.JSON(map[string]any{"message": "Transaction not found."}).
 				WithStatus(http.StatusNotFound)
 		}

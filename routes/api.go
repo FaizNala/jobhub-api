@@ -6,20 +6,11 @@ import (
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 
-	"app/handlers/apitokens"
-	"app/handlers/atsmatches"
 	authhandler "app/handlers/auth"
-	"app/handlers/billingcheckouts"
-	"app/handlers/billingledger"
-	"app/handlers/billingpackages"
-	"app/handlers/billingplans"
-	"app/handlers/billingwallets"
-	"app/handlers/billingwebhooks"
-	"app/handlers/cvprofiles"
+	"app/handlers/billing"
+	"app/handlers/cv"
 	"app/handlers/jobs"
 	"app/handlers/pipeline"
-	"app/handlers/pipelinenotes"
-	"app/handlers/pipelinestages"
 	"app/handlers/system"
 )
 
@@ -39,12 +30,12 @@ func API(route *routing.Router, cfg *config.Config) {
 	v1.Get("/jobs/{vacancy}", jobs.Show).Name("jobs.show")
 
 	v1.Prefix("/billing").Group(func(route *routing.Router) {
-		route.Get("/plans", billingplans.Index).Name("billing.plans.index")
-		route.Get("/packages", billingpackages.Index).Name("billing.packages.index")
-		route.Post("/webhook/{provider}", billingwebhooks.Store).Name("billing.webhook.store")
+		route.Get("/plans", billing.Plans).Name("billing.plans.index")
+		route.Get("/packages", billing.Packages).Name("billing.packages.index")
+		route.Post("/webhook/{provider}", billing.Webhook).Name("billing.webhook.store")
 	})
 
-	protected := v1.Middleware(auth.Via(apitokens.User), middleware.ThrottlePerMinute(60))
+	protected := v1.Middleware(auth.Via(authhandler.ResolveTokenUser), middleware.ThrottlePerMinute(60))
 	protected.Prefix("/auth").Group(func(route *routing.Router) {
 		route.Get("/session", authhandler.Session)
 		route.Post("/logout", authhandler.Logout)
@@ -60,20 +51,20 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Get("/", pipeline.Index).Name("pipeline.index")
 		route.Post("/", pipeline.Store).Name("pipeline.store")
 		route.Get("/{item}", pipeline.Show).Name("pipeline.show")
-		route.Put("/{item}/stage", pipelinestages.Update).Name("pipeline.stage.update")
-		route.Post("/{item}/notes", pipelinenotes.Store).Name("pipeline.notes.store")
+		route.Put("/{item}/stage", pipeline.UpdateStage).Name("pipeline.stage.update")
+		route.Post("/{item}/notes", pipeline.StoreNote).Name("pipeline.notes.store")
 		route.Delete("/{item}", pipeline.Destroy).Name("pipeline.destroy")
 	})
 
 	protected.Prefix("/cv").Group(func(route *routing.Router) {
-		route.Get("/profile", cvprofiles.Show).Name("cv.profile.show")
-		route.Put("/profile", cvprofiles.Update).Name("cv.profile.update")
-		route.Post("/calculate-ats", atsmatches.Store).Name("cv.calculate-ats")
+		route.Get("/profile", cv.ShowProfile).Name("cv.profile.show")
+		route.Put("/profile", cv.UpdateProfile).Name("cv.profile.update")
+		route.Post("/calculate-ats", cv.ScoreATS).Name("cv.calculate-ats")
 	})
 
 	protected.Prefix("/billing").Group(func(route *routing.Router) {
-		route.Get("/wallet", billingwallets.Show).Name("billing.wallet.show")
-		route.Get("/ledger", billingledger.Index).Name("billing.ledger.index")
-		route.Post("/checkout", billingcheckouts.Store).Name("billing.checkout.store")
+		route.Get("/wallet", billing.Wallet).Name("billing.wallet.show")
+		route.Get("/ledger", billing.Ledger).Name("billing.ledger.index")
+		route.Post("/checkout", billing.Checkout).Name("billing.checkout.store")
 	})
 }

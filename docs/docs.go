@@ -310,7 +310,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/billingcheckouts.CheckoutInput"
+                            "$ref": "#/definitions/billing.CheckoutInput"
                         }
                     }
                 ],
@@ -318,13 +318,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/billingcheckouts.CheckoutResponse"
+                            "$ref": "#/definitions/billing.CheckoutResponse"
                         }
                     },
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/billingcheckouts.CheckoutResponse"
+                            "$ref": "#/definitions/billing.CheckoutResponse"
                         }
                     },
                     "401": {
@@ -374,7 +374,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/billingledger.LedgerResponse"
+                            "$ref": "#/definitions/billing.LedgerResponse"
                         }
                     },
                     "401": {
@@ -404,7 +404,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/billingpackages.PackagesResponse"
+                            "$ref": "#/definitions/billing.PackagesResponse"
                         }
                     }
                 }
@@ -423,7 +423,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/billingplans.PlansResponse"
+                            "$ref": "#/definitions/billing.PlansResponse"
                         }
                     }
                 }
@@ -442,7 +442,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/billingwallets.WalletResponse"
+                            "$ref": "#/definitions/billing.WalletResponse"
                         }
                     },
                     "401": {
@@ -492,7 +492,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/billingwebhooks.WebhookPayload"
+                            "$ref": "#/definitions/billing.WebhookPayload"
                         }
                     }
                 ],
@@ -500,7 +500,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/billingwebhooks.WebhookResponse"
+                            "$ref": "#/definitions/billing.WebhookResponse"
                         }
                     },
                     "401": {
@@ -543,7 +543,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/atsmatches.CalculateInput"
+                            "$ref": "#/definitions/cv.CalculateInput"
                         }
                     }
                 ],
@@ -551,7 +551,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/atsmatches.ATSResponse"
+                            "$ref": "#/definitions/cv.ATSResponse"
                         }
                     },
                     "401": {
@@ -593,7 +593,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/cvprofiles.ProfileResponse"
+                            "$ref": "#/definitions/cv.ProfileResponse"
                         }
                     },
                     "401": {
@@ -627,7 +627,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/cvprofiles.UpdateProfileInput"
+                            "$ref": "#/definitions/cv.UpdateProfileInput"
                         }
                     }
                 ],
@@ -635,7 +635,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/cvprofiles.ProfileResponse"
+                            "$ref": "#/definitions/cv.ProfileResponse"
                         }
                     },
                     "401": {
@@ -1089,7 +1089,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/pipelinenotes.NoteInput"
+                            "$ref": "#/definitions/pipeline.NoteInput"
                         }
                     }
                 ],
@@ -1152,7 +1152,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/pipelinestages.StageInput"
+                            "$ref": "#/definitions/pipeline.StageInput"
                         }
                     }
                 ],
@@ -1334,31 +1334,6 @@ const docTemplate = `{
                 }
             }
         },
-        "atsmatches.ATSResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "$ref": "#/definitions/ats.MatchResult"
-                }
-            }
-        },
-        "atsmatches.CalculateInput": {
-            "type": "object",
-            "properties": {
-                "job_id": {
-                    "type": "integer"
-                },
-                "target_requirements": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "vacancy_id": {
-                    "type": "integer"
-                }
-            }
-        },
         "auth.AuthDataResponse": {
             "type": "object",
             "properties": {
@@ -1450,7 +1425,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingcheckouts.CheckoutInput": {
+        "billing.CheckoutInput": {
             "type": "object",
             "properties": {
                 "idempotency_key": {
@@ -1464,7 +1439,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingcheckouts.CheckoutResponse": {
+        "billing.CheckoutResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1472,7 +1447,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingledger.LedgerResponse": {
+        "billing.LedgerResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1483,7 +1458,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingpackages.PackagesResponse": {
+        "billing.PackagesResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1494,7 +1469,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingplans.PlansResponse": {
+        "billing.PlansResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1505,7 +1480,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingwallets.WalletResponse": {
+        "billing.WalletResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1513,7 +1488,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingwebhooks.WebhookPayload": {
+        "billing.WebhookPayload": {
             "type": "object",
             "properties": {
                 "external_order_id": {
@@ -1524,7 +1499,7 @@ const docTemplate = `{
                 }
             }
         },
-        "billingwebhooks.WebhookResponse": {
+        "billing.WebhookResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1540,7 +1515,32 @@ const docTemplate = `{
                 }
             }
         },
-        "cvprofiles.ProfileResponse": {
+        "cv.ATSResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/ats.MatchResult"
+                }
+            }
+        },
+        "cv.CalculateInput": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "integer"
+                },
+                "target_requirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "cv.ProfileResponse": {
             "type": "object",
             "properties": {
                 "data": {
@@ -1548,7 +1548,7 @@ const docTemplate = `{
                 }
             }
         },
-        "cvprofiles.UpdateProfileInput": {
+        "cv.UpdateProfileInput": {
             "type": "object",
             "properties": {
                 "certifications": {
@@ -2405,6 +2405,14 @@ const docTemplate = `{
                 }
             }
         },
+        "pipeline.NoteInput": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "type": "string"
+                }
+            }
+        },
         "pipeline.PipelineItemResponse": {
             "type": "object",
             "properties": {
@@ -2421,6 +2429,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/models.PipelineItem"
                     }
+                }
+            }
+        },
+        "pipeline.StageInput": {
+            "type": "object",
+            "properties": {
+                "stage": {
+                    "type": "string"
                 }
             }
         },
@@ -2441,22 +2457,6 @@ const docTemplate = `{
                 },
                 "vacancy_id": {
                     "type": "integer"
-                }
-            }
-        },
-        "pipelinenotes.NoteInput": {
-            "type": "object",
-            "properties": {
-                "note": {
-                    "type": "string"
-                }
-            }
-        },
-        "pipelinestages.StageInput": {
-            "type": "object",
-            "properties": {
-                "stage": {
-                    "type": "string"
                 }
             }
         },

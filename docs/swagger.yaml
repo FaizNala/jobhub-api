@@ -80,22 +80,6 @@ definitions:
           type: string
         type: array
     type: object
-  atsmatches.ATSResponse:
-    properties:
-      data:
-        $ref: '#/definitions/ats.MatchResult'
-    type: object
-  atsmatches.CalculateInput:
-    properties:
-      job_id:
-        type: integer
-      target_requirements:
-        items:
-          type: string
-        type: array
-      vacancy_id:
-        type: integer
-    type: object
   auth.AuthDataResponse:
     properties:
       data:
@@ -155,7 +139,7 @@ definitions:
       password:
         type: string
     type: object
-  billingcheckouts.CheckoutInput:
+  billing.CheckoutInput:
     properties:
       idempotency_key:
         type: string
@@ -164,45 +148,45 @@ definitions:
       target_slug:
         type: string
     type: object
-  billingcheckouts.CheckoutResponse:
+  billing.CheckoutResponse:
     properties:
       data:
         $ref: '#/definitions/models.PaymentTransaction'
     type: object
-  billingledger.LedgerResponse:
+  billing.LedgerResponse:
     properties:
       data:
         items:
           $ref: '#/definitions/models.CreditLedgerEntry'
         type: array
     type: object
-  billingpackages.PackagesResponse:
+  billing.PackagesResponse:
     properties:
       data:
         items:
           $ref: '#/definitions/models.TopupPackage'
         type: array
     type: object
-  billingplans.PlansResponse:
+  billing.PlansResponse:
     properties:
       data:
         items:
           $ref: '#/definitions/models.Plan'
         type: array
     type: object
-  billingwallets.WalletResponse:
+  billing.WalletResponse:
     properties:
       data:
         $ref: '#/definitions/actions.BillingWalletSnapshot'
     type: object
-  billingwebhooks.WebhookPayload:
+  billing.WebhookPayload:
     properties:
       external_order_id:
         type: string
       status:
         type: string
     type: object
-  billingwebhooks.WebhookResponse:
+  billing.WebhookResponse:
     properties:
       data:
         properties:
@@ -212,12 +196,28 @@ definitions:
             $ref: '#/definitions/models.PaymentTransaction'
         type: object
     type: object
-  cvprofiles.ProfileResponse:
+  cv.ATSResponse:
+    properties:
+      data:
+        $ref: '#/definitions/ats.MatchResult'
+    type: object
+  cv.CalculateInput:
+    properties:
+      job_id:
+        type: integer
+      target_requirements:
+        items:
+          type: string
+        type: array
+      vacancy_id:
+        type: integer
+    type: object
+  cv.ProfileResponse:
     properties:
       data:
         $ref: '#/definitions/models.CandidateProfile'
     type: object
-  cvprofiles.UpdateProfileInput:
+  cv.UpdateProfileInput:
     properties:
       certifications:
         $ref: '#/definitions/validation.Sometimes-array_models_CertificationItem'
@@ -778,6 +778,11 @@ definitions:
       role:
         type: string
     type: object
+  pipeline.NoteInput:
+    properties:
+      note:
+        type: string
+    type: object
   pipeline.PipelineItemResponse:
     properties:
       data:
@@ -789,6 +794,11 @@ definitions:
         items:
           $ref: '#/definitions/models.PipelineItem'
         type: array
+    type: object
+  pipeline.StageInput:
+    properties:
+      stage:
+        type: string
     type: object
   pipeline.StoreInput:
     properties:
@@ -802,16 +812,6 @@ definitions:
         type: string
       vacancy_id:
         type: integer
-    type: object
-  pipelinenotes.NoteInput:
-    properties:
-      note:
-        type: string
-    type: object
-  pipelinestages.StageInput:
-    properties:
-      stage:
-        type: string
     type: object
   system.ErrorResponse:
     properties:
@@ -1118,18 +1118,18 @@ paths:
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/billingcheckouts.CheckoutInput'
+          $ref: '#/definitions/billing.CheckoutInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/billingcheckouts.CheckoutResponse'
+            $ref: '#/definitions/billing.CheckoutResponse'
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/billingcheckouts.CheckoutResponse'
+            $ref: '#/definitions/billing.CheckoutResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1160,7 +1160,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/billingledger.LedgerResponse'
+            $ref: '#/definitions/billing.LedgerResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1178,7 +1178,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/billingpackages.PackagesResponse'
+            $ref: '#/definitions/billing.PackagesResponse'
       summary: List top-up packages
       tags:
       - Billing
@@ -1190,7 +1190,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/billingplans.PlansResponse'
+            $ref: '#/definitions/billing.PlansResponse'
       summary: List subscription plans
       tags:
       - Billing
@@ -1202,7 +1202,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/billingwallets.WalletResponse'
+            $ref: '#/definitions/billing.WalletResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1232,14 +1232,14 @@ paths:
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/billingwebhooks.WebhookPayload'
+          $ref: '#/definitions/billing.WebhookPayload'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/billingwebhooks.WebhookResponse'
+            $ref: '#/definitions/billing.WebhookResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1265,14 +1265,14 @@ paths:
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/atsmatches.CalculateInput'
+          $ref: '#/definitions/cv.CalculateInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/atsmatches.ATSResponse'
+            $ref: '#/definitions/cv.ATSResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1298,7 +1298,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/cvprofiles.ProfileResponse'
+            $ref: '#/definitions/cv.ProfileResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1317,14 +1317,14 @@ paths:
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/cvprofiles.UpdateProfileInput'
+          $ref: '#/definitions/cv.UpdateProfileInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/cvprofiles.ProfileResponse'
+            $ref: '#/definitions/cv.ProfileResponse'
         "401":
           description: Unauthorized
           schema:
@@ -1608,7 +1608,7 @@ paths:
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/pipelinenotes.NoteInput'
+          $ref: '#/definitions/pipeline.NoteInput'
       produces:
       - application/json
       responses:
@@ -1648,7 +1648,7 @@ paths:
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/pipelinestages.StageInput'
+          $ref: '#/definitions/pipeline.StageInput'
       produces:
       - application/json
       responses:
