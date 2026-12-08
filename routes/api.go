@@ -6,8 +6,9 @@ import (
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 
+	"app/app/billing"
 	authhandler "app/handlers/auth"
-	"app/handlers/billing"
+	billinghandler "app/handlers/billing"
 	"app/handlers/cv"
 	"app/handlers/jobs"
 	"app/handlers/pipeline"
@@ -30,9 +31,9 @@ func API(route *routing.Router, cfg *config.Config) {
 	v1.Get("/jobs/{vacancy}", jobs.Show).Name("jobs.show")
 
 	v1.Prefix("/billing").Group(func(route *routing.Router) {
-		route.Get("/plans", billing.Plans).Name("billing.plans.index")
-		route.Get("/packages", billing.Packages).Name("billing.packages.index")
-		route.Post("/webhook/{provider}", billing.Webhook).Name("billing.webhook.store")
+		route.Get("/plans", billinghandler.Plans).Name("billing.plans.index")
+		route.Get("/packages", billinghandler.Packages).Name("billing.packages.index")
+		route.Post("/webhook/{provider}", billinghandler.Webhook).Name("billing.webhook.store")
 	})
 
 	protected := v1.Middleware(auth.Via(authhandler.ResolveTokenUser), middleware.ThrottlePerMinute(60))
@@ -60,11 +61,13 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Get("/profile", cv.ShowProfile).Name("cv.profile.show")
 		route.Put("/profile", cv.UpdateProfile).Name("cv.profile.update")
 		route.Post("/calculate-ats", cv.ScoreATS).Name("cv.calculate-ats")
+		route.Get("/audits", cv.IndexAudits).Name("cv.audits.index")
+		route.Post("/audit", cv.StoreAudit).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("cv.audit.store")
 	})
 
 	protected.Prefix("/billing").Group(func(route *routing.Router) {
-		route.Get("/wallet", billing.Wallet).Name("billing.wallet.show")
-		route.Get("/ledger", billing.Ledger).Name("billing.ledger.index")
-		route.Post("/checkout", billing.Checkout).Name("billing.checkout.store")
+		route.Get("/wallet", billinghandler.Wallet).Name("billing.wallet.show")
+		route.Get("/ledger", billinghandler.Ledger).Name("billing.ledger.index")
+		route.Post("/checkout", billinghandler.Checkout).Name("billing.checkout.store")
 	})
 }

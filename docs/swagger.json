@@ -521,6 +521,122 @@
                 }
             }
         },
+        "/v1/cv/audit": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Run AI deep CV audit",
+                "parameters": [
+                    {
+                        "description": "Audit parameters",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cv.AuditInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.AuditExecutionResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/cv.AuditExecutionResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/cv/audits": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "List saved CV audits and AI quote",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.AuditsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/cv/calculate-ats": {
             "post": {
                 "consumes": [
@@ -1236,6 +1352,51 @@
                 }
             }
         },
+        "actions.CVAuditDashboard": {
+            "type": "object",
+            "properties": {
+                "audits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CVAudit"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/actions.CVAuditDashboardMeta"
+                }
+            }
+        },
+        "actions.CVAuditDashboardMeta": {
+            "type": "object",
+            "properties": {
+                "ai_configured": {
+                    "type": "boolean"
+                },
+                "available_credits": {
+                    "type": "integer"
+                },
+                "estimated_credits": {
+                    "type": "integer"
+                },
+                "tier": {
+                    "type": "string"
+                }
+            }
+        },
+        "actions.CVAuditExecution": {
+            "type": "object",
+            "properties": {
+                "audit": {
+                    "$ref": "#/definitions/models.CVAudit"
+                },
+                "subscription": {
+                    "$ref": "#/definitions/actions.SubscriptionView"
+                },
+                "wallet": {
+                    "$ref": "#/definitions/actions.WalletView"
+                }
+            }
+        },
         "actions.SubscriptionView": {
             "type": "object",
             "properties": {
@@ -1520,6 +1681,33 @@
                 }
             }
         },
+        "cv.AuditExecutionResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/actions.CVAuditExecution"
+                }
+            }
+        },
+        "cv.AuditInput": {
+            "type": "object",
+            "properties": {
+                "idempotency_key": {
+                    "type": "string"
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "cv.AuditsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/actions.CVAuditDashboard"
+                }
+            }
+        },
         "cv.CalculateInput": {
             "type": "object",
             "properties": {
@@ -1673,6 +1861,19 @@
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "db.JSON-models_CVAuditResult": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.CVAuditResult"
+                        }
+                    ]
                 }
             }
         },
@@ -1853,6 +2054,105 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/models.Vacancy"
+                }
+            }
+        },
+        "models.CVAudit": {
+            "type": "object",
+            "properties": {
+                "cached_tokens": {
+                    "type": "integer"
+                },
+                "completion_tokens": {
+                    "type": "integer"
+                },
+                "cost_micro_usd": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "hold_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "idempotency_key": {
+                    "type": "string"
+                },
+                "model_used": {
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "result": {
+                    "$ref": "#/definitions/db.JSON-models_CVAuditResult"
+                },
+                "tier": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.CVAuditResult": {
+            "type": "object",
+            "properties": {
+                "bullet_rewrites": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CVAuditRewrite"
+                    }
+                },
+                "gaps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "missing_keywords": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "overall_score": {
+                    "type": "integer"
+                },
+                "strengths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.CVAuditRewrite": {
+            "type": "object",
+            "properties": {
+                "original": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "section": {
+                    "type": "string"
+                },
+                "suggested": {
+                    "type": "string"
                 }
             }
         },
