@@ -18,6 +18,35 @@ definitions:
       wallet:
         $ref: '#/definitions/actions.WalletView'
     type: object
+  actions.CVAuditDashboard:
+    properties:
+      audits:
+        items:
+          $ref: '#/definitions/models.CVAudit'
+        type: array
+      meta:
+        $ref: '#/definitions/actions.CVAuditDashboardMeta'
+    type: object
+  actions.CVAuditDashboardMeta:
+    properties:
+      ai_configured:
+        type: boolean
+      available_credits:
+        type: integer
+      estimated_credits:
+        type: integer
+      tier:
+        type: string
+    type: object
+  actions.CVAuditExecution:
+    properties:
+      audit:
+        $ref: '#/definitions/models.CVAudit'
+      subscription:
+        $ref: '#/definitions/actions.SubscriptionView'
+      wallet:
+        $ref: '#/definitions/actions.WalletView'
+    type: object
   actions.SubscriptionView:
     properties:
       current_period_end:
@@ -201,6 +230,23 @@ definitions:
       data:
         $ref: '#/definitions/ats.MatchResult'
     type: object
+  cv.AuditExecutionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.CVAuditExecution'
+    type: object
+  cv.AuditInput:
+    properties:
+      idempotency_key:
+        type: string
+      vacancy_id:
+        type: integer
+    type: object
+  cv.AuditsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.CVAuditDashboard'
+    type: object
   cv.CalculateInput:
     properties:
       job_id:
@@ -303,6 +349,13 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  db.JSON-models_CVAuditResult:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.CVAuditResult'
+        description: V is the underlying Go value stored as JSON.
     type: object
   db.JSON-models_ContactInfo:
     properties:
@@ -418,6 +471,71 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/models.Vacancy'
+    type: object
+  models.CVAudit:
+    properties:
+      cached_tokens:
+        type: integer
+      completion_tokens:
+        type: integer
+      cost_micro_usd:
+        type: integer
+      created_at:
+        type: string
+      hold_id:
+        type: integer
+      id:
+        type: integer
+      idempotency_key:
+        type: string
+      model_used:
+        type: string
+      prompt_tokens:
+        type: integer
+      result:
+        $ref: '#/definitions/db.JSON-models_CVAuditResult'
+      tier:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+      vacancy_id:
+        type: integer
+    type: object
+  models.CVAuditResult:
+    properties:
+      bullet_rewrites:
+        items:
+          $ref: '#/definitions/models.CVAuditRewrite'
+        type: array
+      gaps:
+        items:
+          type: string
+        type: array
+      missing_keywords:
+        items:
+          type: string
+        type: array
+      overall_score:
+        type: integer
+      strengths:
+        items:
+          type: string
+        type: array
+      summary:
+        type: string
+    type: object
+  models.CVAuditRewrite:
+    properties:
+      original:
+        type: string
+      reason:
+        type: string
+      section:
+        type: string
+      suggested:
+        type: string
     type: object
   models.CandidateProfile:
     properties:
@@ -1255,6 +1373,79 @@ paths:
       summary: Handle payment gateway webhook
       tags:
       - Billing
+  /v1/cv/audit:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Audit parameters
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/cv.AuditInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.AuditExecutionResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/cv.AuditExecutionResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Run AI deep CV audit
+      tags:
+      - CV Studio
+  /v1/cv/audits:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.AuditsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List saved CV audits and AI quote
+      tags:
+      - CV Studio
   /v1/cv/calculate-ats:
     post:
       consumes:

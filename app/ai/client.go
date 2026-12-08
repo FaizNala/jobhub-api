@@ -1,0 +1,227 @@
+package ai
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"go.laravel.com/httpclient"
+
+	"app/models"
+	"app/services"
+)
+
+var (
+	ErrAINotConfigured         = errors.New("AI gateway API key is not configured")
+	ErrUpstreamUnavailable     = errors.New("AI provider request failed")
+	ErrInvalidStructuredOutput = errors.New("AI provider returned malformed audit JSON")
+)
+
+type CompletionUsage struct {
+	PromptTokens     int64
+	CompletionTokens int64
+	CachedTokens     int64
+	CostUSD          float64
+}
+
+type CompletionResult struct {
+	ModelUsed string
+	Audit     models.CVAuditResult
+	Usage     CompletionUsage
+}
+
+type openAIChatResponse struct {
+	Model   string `json:"model"`
+	Choices []struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	} `json:"choices"`
+	Usage struct {
+		PromptTokens        int64   `json:"prompt_tokens"`
+		CompletionTokens    int64   `json:"completion_tokens"`
+		Cost                float64 `json:"cost"`
+		PromptTokensDetails struct {
+			CachedTokens int64 `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+	} `json:"usage"`
+}
+
+func CompleteAuditJSON(
+	ctx context.Context,
+	cfg services.AIConfig,
+	pricing models.AIModelPricing,
+	systemPrompt, userPrompt string,
+) (*CompletionResult, error) {
+	if strings.TrimSpace(cfg.APIKey) == "" {
+		return nil, ErrAINotConfigured
+	}
+
+	baseURL := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.BaseURL), "https://openrouter.ai/api/v1"), "/")
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+
+	maxTokens := pricing.MaxOutputTokens
+	if maxTokens <= 0 {
+		maxTokens = 1500
+	}
+
+	payload := map[string]any{
+		"model": pricing.ModelID,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": userPrompt},
+		},
+		"max_tokens":      maxTokens,
+		"temperature":     0.2,
+		"response_format": buildAuditResponseFormat(pricing.SupportsJSONSchema),
+	}
+
+	if strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
+		if len(pricing.FallbackModels.V) > 0 {
+			chain := make([]string, 0, 1+len(pricing.FallbackModels.V))
+			chain = append(chain, pricing.ModelID)
+			chain = append(chain, pricing.FallbackModels.V...)
+			payload["models"] = chain
+		}
+		if pricing.SupportsJSONSchema {
+			payload["provider"] = map[string]any{"require_parameters": true}
+		}
+	}
+
+	res, err := httpclient.Timeout(timeout).
+		Token(cfg.APIKey).
+		AcceptJSON().
+		JSON(payload).
+		Post(ctx, baseURL+"/chat/completions")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUpstreamUnavailable, err)
+	}
+	if res.Status >= http.StatusBadRequest {
+		return nil, fmt.Errorf("%w: HTTP %d", ErrUpstreamUnavailable, res.Status)
+	}
+
+	decoded, err := res.JSON[openAIChatResponse]()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
+	}
+	if len(decoded.Choices) == 0 {
+		return nil, ErrInvalidStructuredOutput
+	}
+
+	audit, err := parseAuditResult(decoded.Choices[0].Message.Content)
+	if err != nil {
+		return nil, err
+	}
+
+	return &CompletionResult{
+		ModelUsed: cmp.Or(strings.TrimSpace(decoded.Model), pricing.ModelID),
+		Audit:     audit,
+		Usage: CompletionUsage{
+			PromptTokens:     max(0, decoded.Usage.PromptTokens),
+			CompletionTokens: max(0, decoded.Usage.CompletionTokens),
+			CachedTokens:     max(0, decoded.Usage.PromptTokensDetails.CachedTokens),
+			CostUSD:          max(0, decoded.Usage.Cost),
+		},
+	}, nil
+}
+
+func parseAuditResult(raw string) (models.CVAuditResult, error) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "```") {
+		trimmed = strings.TrimPrefix(trimmed, "```json")
+		trimmed = strings.TrimPrefix(trimmed, "```")
+		trimmed = strings.TrimSuffix(trimmed, "```")
+		trimmed = strings.TrimSpace(trimmed)
+	}
+	if trimmed == "" {
+		return models.CVAuditResult{}, ErrInvalidStructuredOutput
+	}
+
+	var parsed models.CVAuditResult
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return models.CVAuditResult{}, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
+	}
+	if strings.TrimSpace(parsed.Summary) == "" {
+		return models.CVAuditResult{}, ErrInvalidStructuredOutput
+	}
+
+	parsed.OverallScore = min(100, max(0, parsed.OverallScore))
+	if parsed.Strengths == nil {
+		parsed.Strengths = []string{}
+	}
+	if parsed.Gaps == nil {
+		parsed.Gaps = []string{}
+	}
+	if parsed.MissingKeywords == nil {
+		parsed.MissingKeywords = []string{}
+	}
+	if parsed.BulletRewrites == nil {
+		parsed.BulletRewrites = []models.CVAuditRewrite{}
+	}
+
+	return parsed, nil
+}
+
+func buildAuditResponseFormat(supportsSchema bool) map[string]any {
+	if !supportsSchema {
+		return map[string]any{"type": "json_object"}
+	}
+
+	return map[string]any{
+		"type": "json_schema",
+		"json_schema": map[string]any{
+			"name":   "cv_audit_result",
+			"strict": true,
+			"schema": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required": []string{
+					"overall_score",
+					"summary",
+					"strengths",
+					"gaps",
+					"missing_keywords",
+					"bullet_rewrites",
+				},
+				"properties": map[string]any{
+					"overall_score": map[string]any{"type": "integer"},
+					"summary":       map[string]any{"type": "string"},
+					"strengths": map[string]any{
+						"type":  "array",
+						"items": map[string]any{"type": "string"},
+					},
+					"gaps": map[string]any{
+						"type":  "array",
+						"items": map[string]any{"type": "string"},
+					},
+					"missing_keywords": map[string]any{
+						"type":  "array",
+						"items": map[string]any{"type": "string"},
+					},
+					"bullet_rewrites": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []string{"section", "original", "suggested", "reason"},
+							"properties": map[string]any{
+								"section":   map[string]any{"type": "string"},
+								"original":  map[string]any{"type": "string"},
+								"suggested": map[string]any{"type": "string"},
+								"reason":    map[string]any{"type": "string"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}

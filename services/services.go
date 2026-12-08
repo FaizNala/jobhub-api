@@ -29,11 +29,18 @@ type BillingConfig struct {
 	Timeout       time.Duration
 }
 
+type AIConfig struct {
+	BaseURL string
+	APIKey  string
+	Timeout time.Duration
+}
+
 type Services struct {
 	SwaggerEnabled bool
 	Auth           AuthConfig
 	GoogleAuth     GoogleAuthConfig
 	Billing        BillingConfig
+	AI             AIConfig
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -54,6 +61,11 @@ func New(env *config.Env, app *laravel.App) Services {
 		defaultWebhookSecret = ""
 	}
 
+	aiTimeoutSec := env.Int("AI_TIMEOUT_SECONDS", 45)
+	if aiTimeoutSec <= 0 {
+		aiTimeoutSec = 45
+	}
+
 	return Services{
 		SwaggerEnabled: env.Bool("SWAGGER_ENABLED", !isProd),
 		Auth: AuthConfig{
@@ -72,6 +84,11 @@ func New(env *config.Env, app *laravel.App) Services {
 			GatewayKey:    env.String("BILLING_GATEWAY_KEY", ""),
 			WebhookSecret: env.String("BILLING_WEBHOOK_SECRET", defaultWebhookSecret),
 			Timeout:       10 * time.Second,
+		},
+		AI: AIConfig{
+			BaseURL: cmp.Or(env.String("AI_BASE_URL", "https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1"),
+			APIKey:  env.String("AI_API_KEY", ""),
+			Timeout: time.Duration(aiTimeoutSec) * time.Second,
 		},
 	}
 }
