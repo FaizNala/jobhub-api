@@ -1,4 +1,4 @@
-package cvprofiles
+package cv
 
 import (
 	"strings"
@@ -13,7 +13,10 @@ import (
 	"app/models"
 )
 
-var _ = system.ValidationErrorResponse{}
+var (
+	_ = system.ErrorResponse{}
+	_ = system.ValidationErrorResponse{}
+)
 
 type UpdateProfileInput struct {
 	FullName       validation.Sometimes[string]                     `json:"full_name"`
@@ -45,7 +48,7 @@ type ProfileResponse struct {
 	Data models.CandidateProfile `json:"data"`
 }
 
-// Show retrieves the authenticated user's candidate CV profile.
+// ShowProfile retrieves the authenticated user's candidate CV profile.
 //
 //	@Summary	Get candidate CV profile
 //	@Tags		CV Studio
@@ -54,7 +57,7 @@ type ProfileResponse struct {
 //	@Success	200	{object}	ProfileResponse
 //	@Failure	401	{object}	system.ErrorResponse
 //	@Router		/v1/cv/profile [get]
-func Show(r *web.Request) *web.Response {
+func ShowProfile(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	profile, err := actions.GetOrBuildCandidateProfile(r, user)
 	if err != nil {
@@ -64,7 +67,7 @@ func Show(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{"data": profile})
 }
 
-// Update saves partial or complete updates to the authenticated user's candidate CV profile.
+// UpdateProfile saves partial or complete updates to the authenticated user's candidate CV profile.
 //
 //	@Summary	Update candidate CV profile
 //	@Tags		CV Studio
@@ -76,7 +79,7 @@ func Show(r *web.Request) *web.Response {
 //	@Failure	401		{object}	system.ErrorResponse
 //	@Failure	422		{object}	system.ValidationErrorResponse
 //	@Router		/v1/cv/profile [put]
-func Update(r *web.Request) *web.Response {
+func UpdateProfile(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	form, err := r.Validate[UpdateProfileInput]()
 	if err != nil {

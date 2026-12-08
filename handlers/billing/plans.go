@@ -1,4 +1,4 @@
-package billingplans
+package billing
 
 import (
 	"go.laravel.com/model"
@@ -8,20 +8,23 @@ import (
 	"app/models"
 )
 
-var _ = system.ErrorResponse{}
+var (
+	_ = system.ErrorResponse{}
+	_ = system.ValidationErrorResponse{}
+)
 
 type PlansResponse struct {
 	Data []models.Plan `json:"data"`
 }
 
-// Index lists active subscription plans ordered by price.
+// Plans lists active subscription plans ordered by price.
 //
 //	@Summary	List subscription plans
 //	@Tags		Billing
 //	@Produce	json
 //	@Success	200	{object}	PlansResponse
 //	@Router		/v1/billing/plans [get]
-func Index(r *web.Request) *web.Response {
+func Plans(r *web.Request) *web.Response {
 	plans, err := model.Query[models.Plan]().
 		WhereEq("is_active", true).
 		OrderBy("price_cents").

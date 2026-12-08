@@ -1,4 +1,4 @@
-package pipelinestages
+package pipeline
 
 import (
 	"go.laravel.com/auth"
@@ -8,14 +8,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
-	"app/handlers/pipeline"
-	"app/handlers/system"
 	"app/models"
-)
-
-var (
-	_ = pipeline.PipelineItemResponse{}
-	_ = system.ValidationErrorResponse{}
 )
 
 type StageInput struct {
@@ -35,7 +28,7 @@ func (f *StageInput) Rules() validation.Rules {
 	)
 }
 
-// Update changes the Kanban stage of a user's pipeline item.
+// UpdateStage changes the Kanban stage of a user's pipeline item.
 //
 //	@Summary	Update pipeline stage
 //	@Tags		Pipeline
@@ -44,12 +37,12 @@ func (f *StageInput) Rules() validation.Rules {
 //	@Produce	json
 //	@Param		item	path		int			true	"Pipeline item ID"
 //	@Param		payload	body		StageInput	true	"Target stage"
-//	@Success	200		{object}	pipeline.PipelineItemResponse
+//	@Success	200		{object}	PipelineItemResponse
 //	@Failure	401		{object}	system.ErrorResponse
 //	@Failure	404		{object}	system.ErrorResponse
 //	@Failure	422		{object}	system.ValidationErrorResponse
 //	@Router		/v1/pipeline/{item}/stage [put]
-func Update(r *web.Request) *web.Response {
+func UpdateStage(r *web.Request) *web.Response {
 	item, err := model.FromRoute[models.PipelineItem](r, "item")
 	if err != nil {
 		return web.Fail(err)

@@ -1,4 +1,4 @@
-package pipelinenotes
+package pipeline
 
 import (
 	"go.laravel.com/auth"
@@ -8,14 +8,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
-	"app/handlers/pipeline"
-	"app/handlers/system"
 	"app/models"
-)
-
-var (
-	_ = pipeline.PipelineItemResponse{}
-	_ = system.ValidationErrorResponse{}
 )
 
 type NoteInput struct {
@@ -28,7 +21,7 @@ func (f *NoteInput) Rules() validation.Rules {
 	)
 }
 
-// Store appends a candidate note to a user's pipeline item.
+// StoreNote appends a candidate note to a user's pipeline item.
 //
 //	@Summary	Add pipeline note
 //	@Tags		Pipeline
@@ -37,12 +30,12 @@ func (f *NoteInput) Rules() validation.Rules {
 //	@Produce	json
 //	@Param		item	path		int			true	"Pipeline item ID"
 //	@Param		payload	body		NoteInput	true	"Note text"
-//	@Success	200		{object}	pipeline.PipelineItemResponse
+//	@Success	200		{object}	PipelineItemResponse
 //	@Failure	401		{object}	system.ErrorResponse
 //	@Failure	404		{object}	system.ErrorResponse
 //	@Failure	422		{object}	system.ValidationErrorResponse
 //	@Router		/v1/pipeline/{item}/notes [post]
-func Store(r *web.Request) *web.Response {
+func StoreNote(r *web.Request) *web.Response {
 	item, err := model.FromRoute[models.PipelineItem](r, "item")
 	if err != nil {
 		return web.Fail(err)

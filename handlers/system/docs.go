@@ -1,4 +1,4 @@
-package apidocs
+package system
 
 import (
 	"net/http"
@@ -15,7 +15,7 @@ var swaggerUI = web.WrapHandler(httpSwagger.Handler(
 	httpSwagger.URL("/docs/openapi.json"),
 ))
 
-func Redirect(r *web.Request) *web.Response {
+func DocsRedirect(r *web.Request) *web.Response {
 	if !services.From(r).SwaggerEnabled {
 		return web.Abort(http.StatusNotFound)
 	}
@@ -23,7 +23,7 @@ func Redirect(r *web.Request) *web.Response {
 	return web.Redirect("/docs/index.html")
 }
 
-func Spec(r *web.Request) *web.Response {
+func DocsSpec(r *web.Request) *web.Response {
 	if !services.From(r).SwaggerEnabled {
 		return web.Abort(http.StatusNotFound)
 	}
@@ -39,7 +39,7 @@ func Spec(r *web.Request) *web.Response {
 	return res
 }
 
-func UI(r *web.Request) *web.Response {
+func DocsUI(r *web.Request) *web.Response {
 	if !services.From(r).SwaggerEnabled {
 		return web.Abort(http.StatusNotFound)
 	}
