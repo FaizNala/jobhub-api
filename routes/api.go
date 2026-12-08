@@ -9,6 +9,12 @@ import (
 	"app/handlers/apitokens"
 	"app/handlers/atsmatches"
 	authhandler "app/handlers/auth"
+	"app/handlers/billingcheckouts"
+	"app/handlers/billingledger"
+	"app/handlers/billingpackages"
+	"app/handlers/billingplans"
+	"app/handlers/billingwallets"
+	"app/handlers/billingwebhooks"
 	"app/handlers/cvprofiles"
 	"app/handlers/jobs"
 	"app/handlers/pipeline"
@@ -31,6 +37,12 @@ func API(route *routing.Router, cfg *config.Config) {
 
 	v1.Get("/jobs", jobs.Index).Name("jobs.index")
 	v1.Get("/jobs/{vacancy}", jobs.Show).Name("jobs.show")
+
+	v1.Prefix("/billing").Group(func(route *routing.Router) {
+		route.Get("/plans", billingplans.Index).Name("billing.plans.index")
+		route.Get("/packages", billingpackages.Index).Name("billing.packages.index")
+		route.Post("/webhook/{provider}", billingwebhooks.Store).Name("billing.webhook.store")
+	})
 
 	protected := v1.Middleware(auth.Via(apitokens.User), middleware.ThrottlePerMinute(60))
 	protected.Prefix("/auth").Group(func(route *routing.Router) {
@@ -57,5 +69,11 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Get("/profile", cvprofiles.Show).Name("cv.profile.show")
 		route.Put("/profile", cvprofiles.Update).Name("cv.profile.update")
 		route.Post("/calculate-ats", atsmatches.Store).Name("cv.calculate-ats")
+	})
+
+	protected.Prefix("/billing").Group(func(route *routing.Router) {
+		route.Get("/wallet", billingwallets.Show).Name("billing.wallet.show")
+		route.Get("/ledger", billingledger.Index).Name("billing.ledger.index")
+		route.Post("/checkout", billingcheckouts.Store).Name("billing.checkout.store")
 	})
 }
