@@ -11,6 +11,13 @@ definitions:
       wallet:
         $ref: '#/definitions/actions.WalletView'
     type: object
+  actions.BillingWalletSnapshot:
+    properties:
+      subscription:
+        $ref: '#/definitions/actions.SubscriptionView'
+      wallet:
+        $ref: '#/definitions/actions.WalletView'
+    type: object
   actions.SubscriptionView:
     properties:
       current_period_end:
@@ -147,6 +154,63 @@ definitions:
         type: string
       password:
         type: string
+    type: object
+  billingcheckouts.CheckoutInput:
+    properties:
+      idempotency_key:
+        type: string
+      kind:
+        type: string
+      target_slug:
+        type: string
+    type: object
+  billingcheckouts.CheckoutResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.PaymentTransaction'
+    type: object
+  billingledger.LedgerResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.CreditLedgerEntry'
+        type: array
+    type: object
+  billingpackages.PackagesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.TopupPackage'
+        type: array
+    type: object
+  billingplans.PlansResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.Plan'
+        type: array
+    type: object
+  billingwallets.WalletResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.BillingWalletSnapshot'
+    type: object
+  billingwebhooks.WebhookPayload:
+    properties:
+      external_order_id:
+        type: string
+      status:
+        type: string
+    type: object
+  billingwebhooks.WebhookResponse:
+    properties:
+      data:
+        properties:
+          credited:
+            type: boolean
+          transaction:
+            $ref: '#/definitions/models.PaymentTransaction'
+        type: object
     type: object
   cvprofiles.ProfileResponse:
     properties:
@@ -422,6 +486,31 @@ definitions:
       portfolio:
         type: string
     type: object
+  models.CreditLedgerEntry:
+    properties:
+      balance_after_micro_usd:
+        type: integer
+      bucket:
+        type: string
+      created_at:
+        type: string
+      delta_micro_usd:
+        type: integer
+      entry_type:
+        type: string
+      id:
+        type: integer
+      metadata:
+        type: object
+      reference_id:
+        type: string
+      reference_type:
+        type: string
+      user_id:
+        type: integer
+      wallet_id:
+        type: integer
+    type: object
   models.EducationItem:
     properties:
       degree:
@@ -488,6 +577,39 @@ definitions:
       role:
         type: string
     type: object
+  models.PaymentTransaction:
+    properties:
+      amount_cents:
+        type: integer
+      checkout_url:
+        type: string
+      created_at:
+        type: string
+      currency:
+        type: string
+      external_order_id:
+        type: string
+      id:
+        type: integer
+      idempotency_key:
+        type: string
+      kind:
+        type: string
+      paid_at:
+        type: string
+      provider:
+        type: string
+      raw_payload:
+        type: object
+      status:
+        type: string
+      target_id:
+        type: integer
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+    type: object
   models.PipelineItem:
     properties:
       applied_date:
@@ -513,6 +635,33 @@ definitions:
       vacancy_id:
         type: integer
     type: object
+  models.Plan:
+    properties:
+      created_at:
+        type: string
+      currency:
+        type: string
+      description:
+        type: string
+      features:
+        $ref: '#/definitions/db.JSON-array_string'
+      id:
+        type: integer
+      is_active:
+        type: boolean
+      max_context_tokens:
+        type: integer
+      monthly_allowance_micro_usd:
+        type: integer
+      name:
+        type: string
+      price_cents:
+        type: integer
+      slug:
+        type: string
+      updated_at:
+        type: string
+    type: object
   models.ProjectItem:
     properties:
       description:
@@ -536,6 +685,31 @@ definitions:
           type: string
         type: array
       url:
+        type: string
+    type: object
+  models.TopupPackage:
+    properties:
+      created_at:
+        type: string
+      credit_micro_usd:
+        type: integer
+      currency:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      is_active:
+        type: boolean
+      name:
+        type: string
+      price_cents:
+        type: integer
+      slug:
+        type: string
+      sort_order:
+        type: integer
+      updated_at:
         type: string
     type: object
   models.Vacancy:
@@ -934,6 +1108,153 @@ paths:
       summary: Get active session
       tags:
       - Auth
+  /v1/billing/checkout:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Checkout request
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/billingcheckouts.CheckoutInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/billingcheckouts.CheckoutResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/billingcheckouts.CheckoutResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create billing checkout session
+      tags:
+      - Billing
+  /v1/billing/ledger:
+    get:
+      parameters:
+      - description: Max entries (1-100)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/billingledger.LedgerResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List credit ledger entries
+      tags:
+      - Billing
+  /v1/billing/packages:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/billingpackages.PackagesResponse'
+      summary: List top-up packages
+      tags:
+      - Billing
+  /v1/billing/plans:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/billingplans.PlansResponse'
+      summary: List subscription plans
+      tags:
+      - Billing
+  /v1/billing/wallet:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/billingwallets.WalletResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Show billing wallet and subscription
+      tags:
+      - Billing
+  /v1/billing/webhook/{provider}:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Payment provider
+        in: path
+        name: provider
+        required: true
+        type: string
+      - description: HMAC-SHA256 hex digest (sha256=...)
+        in: header
+        name: X-JobHub-Signature
+        required: true
+        type: string
+      - description: Webhook event payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/billingwebhooks.WebhookPayload'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/billingwebhooks.WebhookResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      summary: Handle payment gateway webhook
+      tags:
+      - Billing
   /v1/cv/calculate-ats:
     post:
       consumes:

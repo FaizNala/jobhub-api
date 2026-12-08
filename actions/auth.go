@@ -223,37 +223,12 @@ func BuildAuthResult(ctx context.Context, user *models.User, token string) (Auth
 		},
 	}
 
-	sub, err := model.Query[models.UserSubscription]().
-		WhereEq("user_id", user.ID).
-		With("plan").
-		First(ctx)
-	if err == nil && sub.Plan != nil {
-		result.Subscription = &SubscriptionView{
-			PlanSlug:           sub.Plan.Slug,
-			PlanName:           sub.Plan.Name,
-			Status:             sub.Status,
-			MaxContextTokens:   sub.Plan.MaxContextTokens,
-			CurrentPeriodStart: sub.CurrentPeriodStart,
-			CurrentPeriodEnd:   sub.CurrentPeriodEnd,
-		}
-	} else if !db.IsNotFound(err) {
-		return AuthResult{}, fmt.Errorf("load subscription: %w", err)
+	subView, walletView, err := LoadBillingSnapshot(ctx, user.ID)
+	if err != nil {
+		return AuthResult{}, err
 	}
-
-	wallet, err := model.Query[models.CreditWallet]().
-		WhereEq("user_id", user.ID).
-		First(ctx)
-	if err == nil {
-		result.Wallet = &WalletView{
-			MonthlyAllowanceMicroUSD: wallet.MonthlyAllowanceMicroUSD,
-			TopupBalanceMicroUSD:     wallet.TopupBalanceMicroUSD,
-			ReservedMicroUSD:         wallet.ReservedMicroUSD,
-			AvailableMicroUSD:        wallet.AvailableMicroUSD(),
-			AvailableCredits:         wallet.AvailableCredits(),
-		}
-	} else if !db.IsNotFound(err) {
-		return AuthResult{}, fmt.Errorf("load credit wallet: %w", err)
-	}
+	result.Subscription = subView
+	result.Wallet = walletView
 
 	return result, nil
 }

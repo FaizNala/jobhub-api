@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -20,10 +21,19 @@ type GoogleAuthConfig struct {
 	Timeout          time.Duration
 }
 
+type BillingConfig struct {
+	Provider      string
+	GatewayURL    string
+	GatewayKey    string
+	WebhookSecret string
+	Timeout       time.Duration
+}
+
 type Services struct {
 	SwaggerEnabled bool
 	Auth           AuthConfig
 	GoogleAuth     GoogleAuthConfig
+	Billing        BillingConfig
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -39,6 +49,11 @@ func New(env *config.Env, app *laravel.App) Services {
 		clientIDs = env.List("GOOGLE_CLIENT_ID")
 	}
 
+	defaultWebhookSecret := "dev-webhook-secret"
+	if isProd {
+		defaultWebhookSecret = ""
+	}
+
 	return Services{
 		SwaggerEnabled: env.Bool("SWAGGER_ENABLED", !isProd),
 		Auth: AuthConfig{
@@ -50,6 +65,13 @@ func New(env *config.Env, app *laravel.App) Services {
 			TokenInfoURL:     env.String("GOOGLE_TOKEN_INFO_URL", "https://oauth2.googleapis.com/tokeninfo"),
 			TokenExchangeURL: env.String("GOOGLE_TOKEN_EXCHANGE_URL", "https://oauth2.googleapis.com/token"),
 			Timeout:          10 * time.Second,
+		},
+		Billing: BillingConfig{
+			Provider:      cmp.Or(env.String("BILLING_PROVIDER", "sandbox"), "sandbox"),
+			GatewayURL:    env.String("BILLING_GATEWAY_URL", ""),
+			GatewayKey:    env.String("BILLING_GATEWAY_KEY", ""),
+			WebhookSecret: env.String("BILLING_WEBHOOK_SECRET", defaultWebhookSecret),
+			Timeout:       10 * time.Second,
 		},
 	}
 }
