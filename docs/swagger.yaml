@@ -47,6 +47,17 @@ definitions:
       wallet:
         $ref: '#/definitions/actions.WalletView'
     type: object
+  actions.HunterExecutionOutcome:
+    properties:
+      message:
+        $ref: '#/definitions/models.HunterMessage'
+      session:
+        $ref: '#/definitions/models.HunterSession'
+      subscription:
+        $ref: '#/definitions/actions.SubscriptionView'
+      wallet:
+        $ref: '#/definitions/actions.WalletView'
+    type: object
   actions.SubscriptionView:
     properties:
       current_period_end:
@@ -310,6 +321,14 @@ definitions:
           $ref: '#/definitions/models.EducationItem'
         type: array
     type: object
+  db.JSON-array_models_HunterStatusStep:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.HunterStatusStep'
+        type: array
+    type: object
   db.JSON-array_models_InterviewStage:
     properties:
       v:
@@ -332,6 +351,14 @@ definitions:
         description: V is the underlying Go value stored as JSON.
         items:
           $ref: '#/definitions/models.ProjectItem'
+        type: array
+    type: object
+  db.JSON-array_models_Vacancy:
+    properties:
+      v:
+        description: V is the underlying Go value stored as JSON.
+        items:
+          $ref: '#/definitions/models.Vacancy'
         type: array
     type: object
   db.JSON-array_models_WorkExperience:
@@ -370,6 +397,44 @@ definitions:
         allOf:
         - $ref: '#/definitions/models.JobPreferences'
         description: V is the underlying Go value stored as JSON.
+    type: object
+  hunter.CreateSessionInput:
+    properties:
+      title:
+        type: string
+    type: object
+  hunter.MessagesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.HunterMessage'
+        type: array
+    type: object
+  hunter.PromptInput:
+    properties:
+      idempotency_key:
+        type: string
+      prompt:
+        type: string
+      session_id:
+        type: integer
+    type: object
+  hunter.PromptResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.HunterExecutionOutcome'
+    type: object
+  hunter.SessionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.HunterSession'
+    type: object
+  hunter.SessionsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.HunterSession'
+        type: array
     type: object
   jobs.InterviewStageInput:
     properties:
@@ -647,6 +712,69 @@ definitions:
         type: string
       year:
         type: string
+    type: object
+  models.HunterMessage:
+    properties:
+      cached_tokens:
+        type: integer
+      completion_tokens:
+        type: integer
+      content:
+        type: string
+      cost_micro_usd:
+        type: integer
+      created_at:
+        type: string
+      hold_id:
+        type: integer
+      id:
+        type: integer
+      idempotency_key:
+        type: string
+      jobs:
+        $ref: '#/definitions/db.JSON-array_models_Vacancy'
+      model_used:
+        type: string
+      prompt_tokens:
+        type: integer
+      role:
+        type: string
+      session_id:
+        type: integer
+      steps:
+        $ref: '#/definitions/db.JSON-array_models_HunterStatusStep'
+      suggested_prompts:
+        $ref: '#/definitions/db.JSON-array_string'
+      updated_at:
+        type: string
+    type: object
+  models.HunterSession:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: integer
+      jobs_found_count:
+        type: integer
+      last_snippet:
+        type: string
+      title:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  models.HunterStatusStep:
+    properties:
+      id:
+        type: string
+      label:
+        type: string
+      status:
+        type: string
+      timestamp:
+        type: integer
     type: object
   models.InterviewStage:
     properties:
@@ -1529,6 +1657,231 @@ paths:
       summary: Update candidate CV profile
       tags:
       - CV Studio
+  /v1/hunter/prompt:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Hunter prompt payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/hunter.PromptInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/hunter.PromptResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/hunter.PromptResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Send Hunter AI prompt (JSON fallback)
+      tags:
+      - Hunter Agent
+  /v1/hunter/sessions:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/hunter.SessionsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Hunter sessions
+      tags:
+      - Hunter Agent
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Session title
+        in: body
+        name: payload
+        schema:
+          $ref: '#/definitions/hunter.CreateSessionInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/hunter.SessionResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Hunter session
+      tags:
+      - Hunter Agent
+  /v1/hunter/sessions/{session}:
+    delete:
+      parameters:
+      - description: Session ID
+        in: path
+        name: session
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Hunter session
+      tags:
+      - Hunter Agent
+  /v1/hunter/sessions/{session}/messages:
+    delete:
+      parameters:
+      - description: Session ID
+        in: path
+        name: session
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Clear Hunter session messages
+      tags:
+      - Hunter Agent
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: session
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/hunter.MessagesResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Hunter session messages
+      tags:
+      - Hunter Agent
+  /v1/hunter/sessions/{session}/stream:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Session ID
+        in: path
+        name: session
+        required: true
+        type: integer
+      - description: Hunter prompt payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/hunter.PromptInput'
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: SSE stream (step, jobs, delta, done, error)
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Stream Hunter AI discovery via SSE
+      tags:
+      - Hunter Agent
   /v1/jobs:
     get:
       parameters:

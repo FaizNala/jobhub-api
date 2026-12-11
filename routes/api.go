@@ -10,6 +10,7 @@ import (
 	authhandler "app/handlers/auth"
 	billinghandler "app/handlers/billing"
 	"app/handlers/cv"
+	"app/handlers/hunter"
 	"app/handlers/jobs"
 	"app/handlers/pipeline"
 	"app/handlers/system"
@@ -69,5 +70,15 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Get("/wallet", billinghandler.Wallet).Name("billing.wallet.show")
 		route.Get("/ledger", billinghandler.Ledger).Name("billing.ledger.index")
 		route.Post("/checkout", billinghandler.Checkout).Name("billing.checkout.store")
+	})
+
+	protected.Prefix("/hunter").Group(func(route *routing.Router) {
+		route.Get("/sessions", hunter.IndexSessions).Name("hunter.sessions.index")
+		route.Post("/sessions", hunter.StoreSession).Name("hunter.sessions.store")
+		route.Delete("/sessions/{session}", hunter.DestroySession).Name("hunter.sessions.destroy")
+		route.Get("/sessions/{session}/messages", hunter.IndexMessages).Name("hunter.messages.index")
+		route.Delete("/sessions/{session}/messages", hunter.ClearMessages).Name("hunter.messages.clear")
+		route.Post("/prompt", hunter.StorePrompt).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("hunter.prompt.store")
+		route.Post("/sessions/{session}/stream", hunter.StreamPrompt).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("hunter.prompt.stream")
 	})
 }

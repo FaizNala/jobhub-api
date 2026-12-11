@@ -52,6 +52,30 @@ type openAIChatResponse struct {
 	} `json:"usage"`
 }
 
+func normalizeBaseAndTimeout(cfg services.AIConfig) (string, time.Duration) {
+	baseURL := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.BaseURL), "https://openrouter.ai/api/v1"), "/")
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+	return baseURL, timeout
+}
+
+func attachOpenRouterOptions(payload map[string]any, baseURL string, pricing models.AIModelPricing, requireParams bool) {
+	if !strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
+		return
+	}
+	if len(pricing.FallbackModels.V) > 0 {
+		chain := make([]string, 0, 1+len(pricing.FallbackModels.V))
+		chain = append(chain, pricing.ModelID)
+		chain = append(chain, pricing.FallbackModels.V...)
+		payload["models"] = chain
+	}
+	if requireParams && pricing.SupportsJSONSchema {
+		payload["provider"] = map[string]any{"require_parameters": true}
+	}
+}
+
 func CompleteAuditJSON(
 	ctx context.Context,
 	cfg services.AIConfig,
@@ -62,11 +86,7 @@ func CompleteAuditJSON(
 		return nil, ErrAINotConfigured
 	}
 
-	baseURL := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.BaseURL), "https://openrouter.ai/api/v1"), "/")
-	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = 45 * time.Second
-	}
+	baseURL, timeout := normalizeBaseAndTimeout(cfg)
 
 	maxTokens := pricing.MaxOutputTokens
 	if maxTokens <= 0 {
@@ -83,18 +103,7 @@ func CompleteAuditJSON(
 		"temperature":     0.2,
 		"response_format": buildAuditResponseFormat(pricing.SupportsJSONSchema),
 	}
-
-	if strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
-		if len(pricing.FallbackModels.V) > 0 {
-			chain := make([]string, 0, 1+len(pricing.FallbackModels.V))
-			chain = append(chain, pricing.ModelID)
-			chain = append(chain, pricing.FallbackModels.V...)
-			payload["models"] = chain
-		}
-		if pricing.SupportsJSONSchema {
-			payload["provider"] = map[string]any{"require_parameters": true}
-		}
-	}
+	attachOpenRouterOptions(payload, baseURL, pricing, true)
 
 	res, err := httpclient.Timeout(timeout).
 		Token(cfg.APIKey).
