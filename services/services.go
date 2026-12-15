@@ -35,12 +35,21 @@ type AIConfig struct {
 	Timeout time.Duration
 }
 
+type ScraperConfig struct {
+	WebhookSecret  string
+	SerpAPIKey     string
+	DailySearchCap int
+	MaxBatchSize   int
+	Timeout        time.Duration
+}
+
 type Services struct {
 	SwaggerEnabled bool
 	Auth           AuthConfig
 	GoogleAuth     GoogleAuthConfig
 	Billing        BillingConfig
 	AI             AIConfig
+	Scraper        ScraperConfig
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -66,6 +75,11 @@ func New(env *config.Env, app *laravel.App) Services {
 		aiTimeoutSec = 45
 	}
 
+	dailySearchCap := env.Int("SCRAPER_DAILY_SEARCH_CAP", 10)
+	if dailySearchCap <= 0 {
+		dailySearchCap = 10
+	}
+
 	return Services{
 		SwaggerEnabled: env.Bool("SWAGGER_ENABLED", !isProd),
 		Auth: AuthConfig{
@@ -89,6 +103,13 @@ func New(env *config.Env, app *laravel.App) Services {
 			BaseURL: cmp.Or(env.String("AI_BASE_URL", "https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1"),
 			APIKey:  env.String("AI_API_KEY", ""),
 			Timeout: time.Duration(aiTimeoutSec) * time.Second,
+		},
+		Scraper: ScraperConfig{
+			WebhookSecret:  env.String("SCRAPER_WEBHOOK_SECRET", defaultWebhookSecret),
+			SerpAPIKey:     env.String("SCRAPER_SERPAPI_KEY", ""),
+			DailySearchCap: dailySearchCap,
+			MaxBatchSize:   100,
+			Timeout:        15 * time.Second,
 		},
 	}
 }

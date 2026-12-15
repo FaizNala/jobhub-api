@@ -14,6 +14,7 @@ import (
 
 	"app/app/ai"
 	"app/app/billing"
+	"app/app/scraper"
 	"app/models"
 	"app/services"
 )
@@ -365,6 +366,9 @@ func RunHunterExecution(
 		refundHunterHold(ctx, prep.Hold.ID)
 		return nil, err
 	}
+	if len(vacancies) < 3 {
+		enqueueHunterDemand(ctx, intentRes.Intent)
+	}
 	if err := pushStep("step-search", fmt.Sprintf("Matched %d verified role listings", len(vacancies)), models.HunterStepCompleted); err != nil {
 		refundHunterHold(ctx, prep.Hold.ID)
 		return nil, err
@@ -512,8 +516,22 @@ func searchHunterVacancies(ctx context.Context, intent ai.HunterIntent) ([]model
 			q = q.WhereEq("category", intent.Category)
 		}
 		if intent.Location != "" && !strings.EqualFold(intent.Location, "remote") {
+			countryCode := scraper.InferCountryCode(intent.Location)
 			locPattern := "%" + intent.Location + "%"
-			q = q.WhereLike("location", locPattern, false)
+			if countryCode != nil {
+				cc := *countryCode
+				q = q.WhereGroup(func(group *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
+					group = group.WhereEq("country_code", cc).OrWhereLike("location", locPattern, false)
+					if intent.WorkplaceType == "" || intent.WorkplaceType == models.WorkplaceRemote {
+						group = group.OrWhereGroup(func(rem *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
+							return rem.WhereEq("workplace_type", models.WorkplaceRemote).WhereNull("country_code")
+						})
+					}
+					return group
+				})
+			} else {
+				q = q.WhereLike("location", locPattern, false)
+			}
 		}
 		if withKeywords && len(intent.Keywords) > 0 {
 			kws := intent.Keywords
@@ -572,6 +590,23 @@ func searchHunterVacancies(ctx context.Context, intent ai.HunterIntent) ([]model
 	}
 
 	return []models.Vacancy{}, nil
+}
+
+func enqueueHunterDemand(ctx context.Context, intent ai.HunterIntent) {
+	query := strings.TrimSpace(strings.Join(intent.Keywords, " "))
+	if query == "" {
+		query = intent.Category
+	}
+	if query == "" {
+		return
+	}
+	_ = RecordScrapeDemand(ctx, ScrapeDemandInput{
+		Query:         query,
+		Location:      intent.Location,
+		CountryCode:   scraper.InferCountryCode(intent.Location),
+		WorkplaceType: intent.WorkplaceType,
+		Category:      intent.Category,
+	})
 }
 
 func pluralizeRole(n int) string {

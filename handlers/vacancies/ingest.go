@@ -1,0 +1,179 @@
+package vacancies
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+
+	"go.laravel.com/date"
+	"go.laravel.com/model"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/app/scraper"
+	"app/models"
+	"app/services"
+)
+
+type ScraperWebhookInput struct {
+	Vacancies []scraper.NormalizedVacancy `json:"vacancies"`
+}
+
+type ScraperWebhookResponse struct {
+	Data struct {
+		Upserted int `json:"upserted"`
+	} `json:"data"`
+}
+
+type ScraperTargetsResponse struct {
+	Data []models.ScrapeTarget `json:"data"`
+}
+
+type ScrapeTargetAckInput struct {
+	Error    string `json:"error"`
+	Upserted int    `json:"upserted"`
+}
+
+type ScrapeTargetAckResponse struct {
+	Data models.ScrapeTarget `json:"data"`
+}
+
+// ListScrapeTargets exposes due demand-driven targets to authorized external scraper workers using HMAC-SHA256 verification.
+//
+//	@Summary	List due scrape targets for external scraper worker
+//	@Tags		Jobs
+//	@Produce	json
+//	@Param		X-JobHub-Timestamp	header		string	true	"Unix epoch seconds timestamp"
+//	@Param		X-JobHub-Signature	header		string	true	"HMAC-SHA256 digest over request URI (sha256=...)"
+//	@Param		limit				query		int		false	"Max targets (1-100)"
+//	@Success	200					{object}	ScraperTargetsResponse
+//	@Failure	401					{object}	system.ErrorResponse
+//	@Router		/v1/internal/scraper/targets [get]
+func ListScrapeTargets(r *web.Request) *web.Response {
+	cfg := services.From(r).Scraper
+	ts := r.Header.Get("X-JobHub-Timestamp")
+	sig := r.Header.Get("X-JobHub-Signature")
+
+	if !scraper.VerifyWebhook(cfg.WebhookSecret, ts, sig, []byte(r.URL.RequestURI()), date.Now(r).UTC()) {
+		return web.JSON(map[string]any{"message": "Invalid or expired scraper signature."}).
+			WithStatus(http.StatusUnauthorized)
+	}
+
+	limit := 20
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		if parsedLimit, err := strconv.Atoi(rawLimit); err == nil && parsedLimit > 0 {
+			limit = min(parsedLimit, 100)
+		}
+	}
+
+	targets, err := actions.ListDueScrapeTargets(r, limit)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"data": targets})
+}
+
+// AckScrapeTarget records completion or failure from an external scraper worker and advances target cooldown.
+//
+//	@Summary	Acknowledge scrape target execution
+//	@Tags		Jobs
+//	@Accept		json
+//	@Produce	json
+//	@Param		target				path		int						true	"Scrape target ID"
+//	@Param		X-JobHub-Timestamp	header		string					true	"Unix epoch seconds timestamp"
+//	@Param		X-JobHub-Signature	header		string					true	"HMAC-SHA256 digest over raw body (sha256=...)"
+//	@Param		payload				body		ScrapeTargetAckInput	false	"Execution outcome"
+//	@Success	200					{object}	ScrapeTargetAckResponse
+//	@Failure	401					{object}	system.ErrorResponse
+//	@Failure	404					{object}	system.ErrorResponse
+//	@Failure	422					{object}	system.ValidationErrorResponse
+//	@Router		/v1/internal/scraper/targets/{target}/ack [post]
+func AckScrapeTarget(r *web.Request) *web.Response {
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	cfg := services.From(r).Scraper
+	ts := r.Header.Get("X-JobHub-Timestamp")
+	sig := r.Header.Get("X-JobHub-Signature")
+
+	if !scraper.VerifyWebhook(cfg.WebhookSecret, ts, sig, rawBody, date.Now(r).UTC()) {
+		return web.JSON(map[string]any{"message": "Invalid or expired scraper signature."}).
+			WithStatus(http.StatusUnauthorized)
+	}
+
+	target, err := model.FromRoute[models.ScrapeTarget](r, "target")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var parsed ScrapeTargetAckInput
+	if len(rawBody) > 0 {
+		if err := json.Unmarshal(rawBody, &parsed); err != nil {
+			return web.Invalid("payload", "Malformed JSON ack payload.")
+		}
+	}
+
+	updated, err := actions.AckScrapeTarget(r, target.ID, parsed.Error)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"data": updated})
+}
+
+// IngestWebhook verifies HMAC signature and replay timestamp before batch-upserting scraped vacancies.
+//
+//	@Summary	Ingest vacancies from external scraper worker
+//	@Tags		Jobs
+//	@Accept		json
+//	@Produce	json
+//	@Param		X-JobHub-Timestamp	header		string				true	"Unix epoch seconds timestamp"
+//	@Param		X-JobHub-Signature	header		string				true	"HMAC-SHA256 digest (sha256=...)"
+//	@Param		payload				body		ScraperWebhookInput	true	"Normalized vacancy batch"
+//	@Success	200					{object}	ScraperWebhookResponse
+//	@Failure	401					{object}	system.ErrorResponse
+//	@Failure	422					{object}	system.ValidationErrorResponse
+//	@Router		/v1/internal/scraper/webhook [post]
+func IngestWebhook(r *web.Request) *web.Response {
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	cfg := services.From(r).Scraper
+	ts := r.Header.Get("X-JobHub-Timestamp")
+	sig := r.Header.Get("X-JobHub-Signature")
+
+	if !scraper.VerifyWebhook(cfg.WebhookSecret, ts, sig, rawBody, date.Now(r).UTC()) {
+		return web.JSON(map[string]any{"message": "Invalid or expired webhook signature."}).
+			WithStatus(http.StatusUnauthorized)
+	}
+
+	var parsed ScraperWebhookInput
+	if err := json.Unmarshal(rawBody, &parsed); err != nil {
+		return web.Invalid("payload", "Malformed JSON webhook payload.")
+	}
+	if len(parsed.Vacancies) == 0 {
+		return web.Invalid("vacancies", "At least one vacancy is required.")
+	}
+	maxBatch := cfg.MaxBatchSize
+	if maxBatch <= 0 {
+		maxBatch = 100
+	}
+	if len(parsed.Vacancies) > maxBatch {
+		return web.Invalid("vacancies", "Batch size exceeds maximum allowed limit.")
+	}
+
+	count, err := actions.UpsertNormalizedVacancies(r, parsed.Vacancies)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{
+		"data": map[string]any{
+			"upserted": count,
+		},
+	})
+}

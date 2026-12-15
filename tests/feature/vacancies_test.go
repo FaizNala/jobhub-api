@@ -12,7 +12,7 @@ import (
 	"app/tests"
 )
 
-func TestJobsCanBeListedWithFiltersAndShown(t *testing.T) {
+func TestVacanciesCanBeListedWithFiltersAndShown(t *testing.T) {
 	client := tests.New(t)
 
 	uber := client.Create(factories.Vacancy, func(v *models.Vacancy) {
@@ -29,43 +29,43 @@ func TestJobsCanBeListedWithFiltersAndShown(t *testing.T) {
 		v.WorkplaceType = models.WorkplaceRemote
 	})
 
-	client.GetJSON("/api/v1/jobs?category=tech").
+	client.GetJSON("/api/v1/vacancies?category=tech").
 		AssertOK().
 		AssertJSONCount("data", 1).
 		AssertJSONPath("data.0.id", int(uber.ID))
 
-	client.GetJSON("/api/v1/jobs?category=remote").
+	client.GetJSON("/api/v1/vacancies?category=remote").
 		AssertOK().
 		AssertJSONCount("data", 1).
 		AssertJSONPath("data.0.id", int(spotify.ID))
 
-	client.GetJSON("/api/v1/jobs?search=uber").
+	client.GetJSON("/api/v1/vacancies?search=uber").
 		AssertOK().
 		AssertJSONCount("data", 1).
 		AssertJSONPath("data.0.company", "Uber")
 
-	client.GetJSON(fmt.Sprintf("/api/v1/jobs/%d", uber.ID)).
+	client.GetJSON(fmt.Sprintf("/api/v1/vacancies/%d", uber.ID)).
 		AssertOK().
 		AssertJSONPath("data.title", "Senior React Native Engineer")
 
-	client.GetJSON("/api/v1/jobs/999999").AssertNotFound()
+	client.GetJSON("/api/v1/vacancies/999999").AssertNotFound()
 }
 
-func TestJobMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
+func TestVacancyMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
 	client := tests.New(t)
-	token := issueJobsTestToken(client, "jobs-owner@example.com")
+	token := issueVacanciesTestToken(client, "vacancies-owner@example.com")
 
-	client.PostJSON("/api/v1/jobs", map[string]any{
+	client.PostJSON("/api/v1/vacancies", map[string]any{
 		"title": "Go Engineer",
 	}).AssertUnauthorized()
 
-	client.WithToken(token).PostJSON("/api/v1/jobs", map[string]any{
+	client.WithToken(token).PostJSON("/api/v1/vacancies", map[string]any{
 		"title":           "",
 		"workplace_type":  "InvalidType",
 		"employment_type": "Part-time",
 	}).AssertUnprocessable().AssertInvalid("title", "workplace_type")
 
-	createdRes := client.WithToken(token).PostJSON("/api/v1/jobs", map[string]any{
+	createdRes := client.WithToken(token).PostJSON("/api/v1/vacancies", map[string]any{
 		"title":           "Staff Go Engineer",
 		"company":         "Stripe",
 		"location":        "Remote",
@@ -84,7 +84,7 @@ func TestJobMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
 	}
 	created := createdRes.JSON[envelope]().Data
 
-	client.WithToken(token).PutJSON(fmt.Sprintf("/api/v1/jobs/%d", created.ID), map[string]any{
+	client.WithToken(token).PutJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), map[string]any{
 		"title":  "Principal Go Engineer",
 		"salary": "$220k/yr",
 	}).AssertOK().
@@ -96,11 +96,11 @@ func TestJobMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
 		"title": "Principal Go Engineer",
 	})
 
-	client.WithToken(token).DeleteJSON(fmt.Sprintf("/api/v1/jobs/%d", created.ID), nil).AssertNoContent()
+	client.WithToken(token).DeleteJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), nil).AssertNoContent()
 	client.AssertDatabaseMissing("vacancies", db.Values{"id": created.ID})
 }
 
-func issueJobsTestToken(client *laraveltest.Client, email string) string {
+func issueVacanciesTestToken(client *laraveltest.Client, email string) string {
 	res := client.PostJSON("/api/v1/auth/register", map[string]any{
 		"email":    email,
 		"password": "valid-password-1",

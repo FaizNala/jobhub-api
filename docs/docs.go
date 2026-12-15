@@ -1133,7 +1133,7 @@ const docTemplate = `{
                 ]
             }
         },
-        "/v1/jobs": {
+        "/v1/internal/scraper/targets": {
             "get": {
                 "produces": [
                     "application/json"
@@ -1141,30 +1141,26 @@ const docTemplate = `{
                 "tags": [
                     "Jobs"
                 ],
-                "summary": "List job vacancies",
+                "summary": "List due scrape targets for external scraper worker",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Category filter (all, remote, tech, design, finance)",
-                        "name": "category",
-                        "in": "query"
+                        "description": "Unix epoch seconds timestamp",
+                        "name": "X-JobHub-Timestamp",
+                        "in": "header",
+                        "required": true
                     },
                     {
                         "type": "string",
-                        "description": "Search by title, company, or location",
-                        "name": "search",
-                        "in": "query"
+                        "description": "HMAC-SHA256 digest over request URI (sha256=...)",
+                        "name": "X-JobHub-Signature",
+                        "in": "header",
+                        "required": true
                     },
                     {
                         "type": "integer",
-                        "description": "Max items (1-100)",
+                        "description": "Max targets (1-100)",
                         "name": "limit",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Offset",
-                        "name": "offset",
                         "in": "query"
                     }
                 ],
@@ -1172,11 +1168,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/jobs.VacanciesResponse"
+                            "$ref": "#/definitions/vacancies.ScraperTargetsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
                         }
                     }
                 }
-            },
+            }
+        },
+        "/v1/internal/scraper/targets/{target}/ack": {
             "post": {
                 "consumes": [
                     "application/json"
@@ -1187,27 +1191,53 @@ const docTemplate = `{
                 "tags": [
                     "Jobs"
                 ],
-                "summary": "Create a job vacancy",
+                "summary": "Acknowledge scrape target execution",
                 "parameters": [
                     {
-                        "description": "Vacancy payload",
+                        "type": "integer",
+                        "description": "Scrape target ID",
+                        "name": "target",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Unix epoch seconds timestamp",
+                        "name": "X-JobHub-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "HMAC-SHA256 digest over raw body (sha256=...)",
+                        "name": "X-JobHub-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Execution outcome",
                         "name": "payload",
                         "in": "body",
-                        "required": true,
                         "schema": {
-                            "$ref": "#/definitions/jobs.JobInput"
+                            "$ref": "#/definitions/vacancies.ScrapeTargetAckInput"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
-                        "description": "Created",
+                    "200": {
+                        "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/jobs.VacancyResponse"
+                            "$ref": "#/definitions/vacancies.ScrapeTargetAckResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/system.ErrorResponse"
                         }
@@ -1218,48 +1248,11 @@ const docTemplate = `{
                             "$ref": "#/definitions/system.ValidationErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
-        "/v1/jobs/{vacancy}": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Jobs"
-                ],
-                "summary": "Show a job vacancy",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Vacancy ID",
-                        "name": "vacancy",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/jobs.VacancyResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/system.ErrorResponse"
-                        }
-                    }
-                }
-            },
-            "put": {
+        "/v1/internal/scraper/webhook": {
+            "post": {
                 "consumes": [
                     "application/json"
                 ],
@@ -1269,22 +1262,29 @@ const docTemplate = `{
                 "tags": [
                     "Jobs"
                 ],
-                "summary": "Update a job vacancy",
+                "summary": "Ingest vacancies from external scraper worker",
                 "parameters": [
                     {
-                        "type": "integer",
-                        "description": "Vacancy ID",
-                        "name": "vacancy",
-                        "in": "path",
+                        "type": "string",
+                        "description": "Unix epoch seconds timestamp",
+                        "name": "X-JobHub-Timestamp",
+                        "in": "header",
                         "required": true
                     },
                     {
-                        "description": "Fields to update",
+                        "type": "string",
+                        "description": "HMAC-SHA256 digest (sha256=...)",
+                        "name": "X-JobHub-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Normalized vacancy batch",
                         "name": "payload",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/jobs.UpdateJobInput"
+                            "$ref": "#/definitions/vacancies.ScraperWebhookInput"
                         }
                     }
                 ],
@@ -1292,17 +1292,11 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/jobs.VacancyResponse"
+                            "$ref": "#/definitions/vacancies.ScraperWebhookResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/system.ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/system.ErrorResponse"
                         }
@@ -1313,49 +1307,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/system.ValidationErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
-            },
-            "delete": {
-                "tags": [
-                    "Jobs"
-                ],
-                "summary": "Delete a job vacancy",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Vacancy ID",
-                        "name": "vacancy",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/system.ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/system.ErrorResponse"
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ]
+                }
             }
         },
         "/v1/pipeline": {
@@ -1654,6 +1606,249 @@ const docTemplate = `{
                         "description": "Unprocessable Entity",
                         "schema": {
                             "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/vacancies": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Vacancies"
+                ],
+                "summary": "List job vacancies",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Category filter (all, remote, tech, product, design, marketing, sales, finance, operations, general)",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Search by title, company, or location",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "ISO-2 country code filter (e.g. ID, SG, US)",
+                        "name": "country",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workplace type filter (Remote, Hybrid, On-Site)",
+                        "name": "workplace_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include worldwide Remote roles with country filter (default true)",
+                        "name": "include_remote",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max items (1-100)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.VacanciesResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Vacancies"
+                ],
+                "summary": "Create a job vacancy",
+                "parameters": [
+                    {
+                        "description": "Vacancy payload",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.VacancyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.VacancyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/vacancies/{vacancy}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Vacancies"
+                ],
+                "summary": "Show a job vacancy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Vacancy ID",
+                        "name": "vacancy",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.VacancyResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Vacancies"
+                ],
+                "summary": "Update a job vacancy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Vacancy ID",
+                        "name": "vacancy",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to update",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.UpdateVacancyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.VacancyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "Vacancies"
+                ],
+                "summary": "Delete a job vacancy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Vacancy ID",
+                        "name": "vacancy",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
                         }
                     }
                 },
@@ -2366,160 +2561,6 @@ const docTemplate = `{
                 }
             }
         },
-        "jobs.InterviewStageInput": {
-            "type": "object",
-            "properties": {
-                "color_variant": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "duration": {
-                    "type": "string"
-                },
-                "stage_number": {
-                    "type": "integer"
-                },
-                "title": {
-                    "type": "string"
-                }
-            }
-        },
-        "jobs.JobInput": {
-            "type": "object",
-            "properties": {
-                "brand_color": {
-                    "type": "string"
-                },
-                "card_variant": {
-                    "type": "string"
-                },
-                "category": {
-                    "type": "string"
-                },
-                "company": {
-                    "type": "string"
-                },
-                "company_initial": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "employment_type": {
-                    "type": "string"
-                },
-                "interview_stages": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/jobs.InterviewStageInput"
-                    }
-                },
-                "is_featured": {
-                    "type": "boolean"
-                },
-                "location": {
-                    "type": "string"
-                },
-                "posted_at": {
-                    "type": "string"
-                },
-                "requirements": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "salary": {
-                    "type": "string"
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "title": {
-                    "type": "string"
-                },
-                "workplace_type": {
-                    "type": "string"
-                }
-            }
-        },
-        "jobs.UpdateJobInput": {
-            "type": "object",
-            "properties": {
-                "brand_color": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "card_variant": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "category": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "company": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "company_initial": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "description": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "employment_type": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "interview_stages": {
-                    "$ref": "#/definitions/validation.Sometimes-array_jobs_InterviewStageInput"
-                },
-                "is_featured": {
-                    "$ref": "#/definitions/validation.Sometimes-bool"
-                },
-                "location": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "posted_at": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "requirements": {
-                    "$ref": "#/definitions/validation.Sometimes-array_string"
-                },
-                "salary": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "tags": {
-                    "$ref": "#/definitions/validation.Sometimes-array_string"
-                },
-                "title": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                },
-                "workplace_type": {
-                    "$ref": "#/definitions/validation.Sometimes-string"
-                }
-            }
-        },
-        "jobs.VacanciesResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/models.Vacancy"
-                    }
-                }
-            }
-        },
-        "jobs.VacancyResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "$ref": "#/definitions/models.Vacancy"
-                }
-            }
-        },
         "models.CVAudit": {
             "type": "object",
             "properties": {
@@ -2910,6 +2951,15 @@ const docTemplate = `{
                 "min_compensation": {
                     "type": "string"
                 },
+                "salary_currency": {
+                    "type": "string"
+                },
+                "salary_min": {
+                    "type": "integer"
+                },
+                "salary_period": {
+                    "type": "string"
+                },
                 "target_locations": {
                     "type": "array",
                     "items": {
@@ -3123,6 +3173,62 @@ const docTemplate = `{
                 }
             }
         },
+        "models.ScrapeTarget": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "cooldown_hours": {
+                    "type": "integer"
+                },
+                "country_code": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "demand_count": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "is_baseline": {
+                    "type": "boolean"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_requested_at": {
+                    "type": "string"
+                },
+                "last_synced_at": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "next_sync_at": {
+                    "type": "string"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "target_key": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "workplace_type": {
+                    "type": "string"
+                }
+            }
+        },
         "models.TopupPackage": {
             "type": "object",
             "properties": {
@@ -3164,6 +3270,9 @@ const docTemplate = `{
         "models.Vacancy": {
             "type": "object",
             "properties": {
+                "apply_email": {
+                    "type": "string"
+                },
                 "brand_color": {
                     "type": "string"
                 },
@@ -3177,6 +3286,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "company_initial": {
+                    "type": "string"
+                },
+                "country_code": {
                     "type": "string"
                 },
                 "created_at": {
@@ -3203,6 +3315,9 @@ const docTemplate = `{
                 "is_featured": {
                     "type": "boolean"
                 },
+                "last_seen_at": {
+                    "type": "string"
+                },
                 "location": {
                     "type": "string"
                 },
@@ -3216,6 +3331,18 @@ const docTemplate = `{
                     "$ref": "#/definitions/db.JSON-array_string"
                 },
                 "salary": {
+                    "type": "string"
+                },
+                "salary_currency": {
+                    "type": "string"
+                },
+                "salary_max": {
+                    "type": "integer"
+                },
+                "salary_min": {
+                    "type": "integer"
+                },
+                "salary_period": {
                     "type": "string"
                 },
                 "source_provider": {
@@ -3316,6 +3443,80 @@ const docTemplate = `{
                 }
             }
         },
+        "scraper.NormalizedVacancy": {
+            "type": "object",
+            "properties": {
+                "apply_email": {
+                    "type": "string"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "company": {
+                    "type": "string"
+                },
+                "company_initial": {
+                    "type": "string"
+                },
+                "country_code": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "employment_type": {
+                    "type": "string"
+                },
+                "external_id": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "posted_at": {
+                    "type": "string"
+                },
+                "raw_url": {
+                    "type": "string"
+                },
+                "requirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "salary": {
+                    "type": "string"
+                },
+                "salary_currency": {
+                    "type": "string"
+                },
+                "salary_max": {
+                    "type": "integer"
+                },
+                "salary_min": {
+                    "type": "integer"
+                },
+                "salary_period": {
+                    "type": "string"
+                },
+                "source_provider": {
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                },
+                "workplace_type": {
+                    "type": "string"
+                }
+            }
+        },
         "system.ErrorResponse": {
             "type": "object",
             "properties": {
@@ -3352,17 +3553,211 @@ const docTemplate = `{
                 }
             }
         },
-        "validation.Sometimes-array_jobs_InterviewStageInput": {
+        "vacancies.InterviewStageInput": {
             "type": "object",
             "properties": {
-                "present": {
-                    "type": "boolean"
+                "color_variant": {
+                    "type": "string"
                 },
-                "value": {
+                "description": {
+                    "type": "string"
+                },
+                "duration": {
+                    "type": "string"
+                },
+                "stage_number": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "vacancies.ScrapeTargetAckInput": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "upserted": {
+                    "type": "integer"
+                }
+            }
+        },
+        "vacancies.ScrapeTargetAckResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.ScrapeTarget"
+                }
+            }
+        },
+        "vacancies.ScraperTargetsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/jobs.InterviewStageInput"
+                        "$ref": "#/definitions/models.ScrapeTarget"
                     }
+                }
+            }
+        },
+        "vacancies.ScraperWebhookInput": {
+            "type": "object",
+            "properties": {
+                "vacancies": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/scraper.NormalizedVacancy"
+                    }
+                }
+            }
+        },
+        "vacancies.ScraperWebhookResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "upserted": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
+        "vacancies.UpdateVacancyInput": {
+            "type": "object",
+            "properties": {
+                "brand_color": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "card_variant": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "category": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "company": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "company_initial": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "description": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "employment_type": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "interview_stages": {
+                    "$ref": "#/definitions/validation.Sometimes-array_vacancies_InterviewStageInput"
+                },
+                "is_featured": {
+                    "$ref": "#/definitions/validation.Sometimes-bool"
+                },
+                "location": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "posted_at": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "requirements": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "salary": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "tags": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "title": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "workplace_type": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                }
+            }
+        },
+        "vacancies.VacanciesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Vacancy"
+                    }
+                }
+            }
+        },
+        "vacancies.VacancyInput": {
+            "type": "object",
+            "properties": {
+                "brand_color": {
+                    "type": "string"
+                },
+                "card_variant": {
+                    "type": "string"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "company": {
+                    "type": "string"
+                },
+                "company_initial": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "employment_type": {
+                    "type": "string"
+                },
+                "interview_stages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/vacancies.InterviewStageInput"
+                    }
+                },
+                "is_featured": {
+                    "type": "boolean"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "posted_at": {
+                    "type": "string"
+                },
+                "requirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "salary": {
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                },
+                "workplace_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "vacancies.VacancyResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.Vacancy"
                 }
             }
         },
@@ -3446,6 +3841,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "string"
+                    }
+                }
+            }
+        },
+        "validation.Sometimes-array_vacancies_InterviewStageInput": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/vacancies.InterviewStageInput"
                     }
                 }
             }

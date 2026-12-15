@@ -18,6 +18,9 @@ type ContactInfo struct {
 type JobPreferences struct {
 	TargetRoles     []string `json:"target_roles"`
 	MinCompensation string   `json:"min_compensation"`
+	SalaryMin       *int64   `json:"salary_min,omitempty"`
+	SalaryCurrency  string   `json:"salary_currency,omitempty"`
+	SalaryPeriod    string   `json:"salary_period,omitempty"`
 	WorkModels      []string `json:"work_models"`
 	TargetLocations []string `json:"target_locations"`
 }

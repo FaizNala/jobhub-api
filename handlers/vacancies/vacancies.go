@@ -1,4 +1,4 @@
-package jobs
+package vacancies
 
 import (
 	"go.laravel.com/validation"
@@ -11,10 +11,13 @@ import (
 var _ = system.ErrorResponse{}
 
 type ListFilters struct {
-	Category string `json:"category"`
-	Search   string `json:"search"`
-	Limit    int    `json:"limit"`
-	Offset   int    `json:"offset"`
+	Category      string `json:"category"`
+	Search        string `json:"search"`
+	Country       string `json:"country"`
+	WorkplaceType string `json:"workplace_type"`
+	IncludeRemote *bool  `json:"include_remote"`
+	Limit         int    `json:"limit"`
+	Offset        int    `json:"offset"`
 }
 
 type InterviewStageInput struct {
@@ -25,7 +28,7 @@ type InterviewStageInput struct {
 	ColorVariant string  `json:"color_variant"`
 }
 
-type JobInput struct {
+type VacancyInput struct {
 	Title           string                `json:"title"`
 	Company         string                `json:"company"`
 	CompanyInitial  string                `json:"company_initial"`
@@ -44,13 +47,13 @@ type JobInput struct {
 	PostedAt        *string               `json:"posted_at"`
 }
 
-func (f *JobInput) Rules() validation.Rules {
+func (f *VacancyInput) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Title, rule.Required, rule.Max(255)),
 		rule.Field(&f.Company, rule.Required, rule.Max(255)),
 		rule.Field(&f.Location, rule.Required, rule.Max(255)),
 		rule.Field(&f.WorkplaceType, rule.Required, rule.In(models.WorkplaceRemote, models.WorkplaceHybrid, models.WorkplaceOnSite)),
-		rule.Field(&f.EmploymentType, rule.Required, rule.In(models.EmploymentFullTime, models.EmploymentContract, models.EmploymentPartTime)),
+		rule.Field(&f.EmploymentType, rule.Required, rule.In(models.EmploymentFullTime, models.EmploymentContract, models.EmploymentPartTime, models.EmploymentInternship)),
 		rule.Field(&f.Salary, rule.Required, rule.Max(120)),
 		rule.Field(&f.Category, rule.Required, rule.Max(60)),
 		rule.Field(&f.CardVariant, rule.Max(60)),
@@ -58,7 +61,7 @@ func (f *JobInput) Rules() validation.Rules {
 	)
 }
 
-type UpdateJobInput struct {
+type UpdateVacancyInput struct {
 	Title           validation.Sometimes[string]                `json:"title"`
 	Company         validation.Sometimes[string]                `json:"company"`
 	CompanyInitial  validation.Sometimes[string]                `json:"company_initial"`
@@ -77,13 +80,13 @@ type UpdateJobInput struct {
 	PostedAt        validation.Sometimes[*string]               `json:"posted_at"`
 }
 
-func (f *UpdateJobInput) Rules() validation.Rules {
+func (f *UpdateVacancyInput) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Title, rule.Required, rule.Max(255)),
 		rule.Field(&f.Company, rule.Required, rule.Max(255)),
 		rule.Field(&f.Location, rule.Required, rule.Max(255)),
 		rule.Field(&f.WorkplaceType, rule.In(models.WorkplaceRemote, models.WorkplaceHybrid, models.WorkplaceOnSite)),
-		rule.Field(&f.EmploymentType, rule.In(models.EmploymentFullTime, models.EmploymentContract, models.EmploymentPartTime)),
+		rule.Field(&f.EmploymentType, rule.In(models.EmploymentFullTime, models.EmploymentContract, models.EmploymentPartTime, models.EmploymentInternship)),
 		rule.Field(&f.Salary, rule.Max(120)),
 		rule.Field(&f.Category, rule.Max(60)),
 		rule.Field(&f.Description, rule.Max(10000)),

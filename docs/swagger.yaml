@@ -436,107 +436,6 @@ definitions:
           $ref: '#/definitions/models.HunterSession'
         type: array
     type: object
-  jobs.InterviewStageInput:
-    properties:
-      color_variant:
-        type: string
-      description:
-        type: string
-      duration:
-        type: string
-      stage_number:
-        type: integer
-      title:
-        type: string
-    type: object
-  jobs.JobInput:
-    properties:
-      brand_color:
-        type: string
-      card_variant:
-        type: string
-      category:
-        type: string
-      company:
-        type: string
-      company_initial:
-        type: string
-      description:
-        type: string
-      employment_type:
-        type: string
-      interview_stages:
-        items:
-          $ref: '#/definitions/jobs.InterviewStageInput'
-        type: array
-      is_featured:
-        type: boolean
-      location:
-        type: string
-      posted_at:
-        type: string
-      requirements:
-        items:
-          type: string
-        type: array
-      salary:
-        type: string
-      tags:
-        items:
-          type: string
-        type: array
-      title:
-        type: string
-      workplace_type:
-        type: string
-    type: object
-  jobs.UpdateJobInput:
-    properties:
-      brand_color:
-        $ref: '#/definitions/validation.Sometimes-string'
-      card_variant:
-        $ref: '#/definitions/validation.Sometimes-string'
-      category:
-        $ref: '#/definitions/validation.Sometimes-string'
-      company:
-        $ref: '#/definitions/validation.Sometimes-string'
-      company_initial:
-        $ref: '#/definitions/validation.Sometimes-string'
-      description:
-        $ref: '#/definitions/validation.Sometimes-string'
-      employment_type:
-        $ref: '#/definitions/validation.Sometimes-string'
-      interview_stages:
-        $ref: '#/definitions/validation.Sometimes-array_jobs_InterviewStageInput'
-      is_featured:
-        $ref: '#/definitions/validation.Sometimes-bool'
-      location:
-        $ref: '#/definitions/validation.Sometimes-string'
-      posted_at:
-        $ref: '#/definitions/validation.Sometimes-string'
-      requirements:
-        $ref: '#/definitions/validation.Sometimes-array_string'
-      salary:
-        $ref: '#/definitions/validation.Sometimes-string'
-      tags:
-        $ref: '#/definitions/validation.Sometimes-array_string'
-      title:
-        $ref: '#/definitions/validation.Sometimes-string'
-      workplace_type:
-        $ref: '#/definitions/validation.Sometimes-string'
-    type: object
-  jobs.VacanciesResponse:
-    properties:
-      data:
-        items:
-          $ref: '#/definitions/models.Vacancy'
-        type: array
-    type: object
-  jobs.VacancyResponse:
-    properties:
-      data:
-        $ref: '#/definitions/models.Vacancy'
-    type: object
   models.CVAudit:
     properties:
       cached_tokens:
@@ -793,6 +692,12 @@ definitions:
     properties:
       min_compensation:
         type: string
+      salary_currency:
+        type: string
+      salary_min:
+        type: integer
+      salary_period:
+        type: string
       target_locations:
         items:
           type: string
@@ -933,6 +838,43 @@ definitions:
       url:
         type: string
     type: object
+  models.ScrapeTarget:
+    properties:
+      category:
+        type: string
+      cooldown_hours:
+        type: integer
+      country_code:
+        type: string
+      created_at:
+        type: string
+      demand_count:
+        type: integer
+      id:
+        type: integer
+      is_baseline:
+        type: boolean
+      last_error:
+        type: string
+      last_requested_at:
+        type: string
+      last_synced_at:
+        type: string
+      location:
+        type: string
+      next_sync_at:
+        type: string
+      query:
+        type: string
+      status:
+        type: string
+      target_key:
+        type: string
+      updated_at:
+        type: string
+      workplace_type:
+        type: string
+    type: object
   models.TopupPackage:
     properties:
       created_at:
@@ -960,6 +902,8 @@ definitions:
     type: object
   models.Vacancy:
     properties:
+      apply_email:
+        type: string
       brand_color:
         type: string
       card_variant:
@@ -969,6 +913,8 @@ definitions:
       company:
         type: string
       company_initial:
+        type: string
+      country_code:
         type: string
       created_at:
         type: string
@@ -986,6 +932,8 @@ definitions:
         type: boolean
       is_featured:
         type: boolean
+      last_seen_at:
+        type: string
       location:
         type: string
       posted_at:
@@ -995,6 +943,14 @@ definitions:
       requirements:
         $ref: '#/definitions/db.JSON-array_string'
       salary:
+        type: string
+      salary_currency:
+        type: string
+      salary_max:
+        type: integer
+      salary_min:
+        type: integer
+      salary_period:
         type: string
       source_provider:
         type: string
@@ -1059,6 +1015,55 @@ definitions:
       vacancy_id:
         type: integer
     type: object
+  scraper.NormalizedVacancy:
+    properties:
+      apply_email:
+        type: string
+      category:
+        type: string
+      company:
+        type: string
+      company_initial:
+        type: string
+      country_code:
+        type: string
+      description:
+        type: string
+      employment_type:
+        type: string
+      external_id:
+        type: string
+      location:
+        type: string
+      posted_at:
+        type: string
+      raw_url:
+        type: string
+      requirements:
+        items:
+          type: string
+        type: array
+      salary:
+        type: string
+      salary_currency:
+        type: string
+      salary_max:
+        type: integer
+      salary_min:
+        type: integer
+      salary_period:
+        type: string
+      source_provider:
+        type: string
+      tags:
+        items:
+          type: string
+        type: array
+      title:
+        type: string
+      workplace_type:
+        type: string
+    type: object
   system.ErrorResponse:
     properties:
       message:
@@ -1083,14 +1088,140 @@ definitions:
         example: 0.1.1
         type: string
     type: object
-  validation.Sometimes-array_jobs_InterviewStageInput:
+  vacancies.InterviewStageInput:
     properties:
-      present:
-        type: boolean
-      value:
+      color_variant:
+        type: string
+      description:
+        type: string
+      duration:
+        type: string
+      stage_number:
+        type: integer
+      title:
+        type: string
+    type: object
+  vacancies.ScrapeTargetAckInput:
+    properties:
+      error:
+        type: string
+      upserted:
+        type: integer
+    type: object
+  vacancies.ScrapeTargetAckResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.ScrapeTarget'
+    type: object
+  vacancies.ScraperTargetsResponse:
+    properties:
+      data:
         items:
-          $ref: '#/definitions/jobs.InterviewStageInput'
+          $ref: '#/definitions/models.ScrapeTarget'
         type: array
+    type: object
+  vacancies.ScraperWebhookInput:
+    properties:
+      vacancies:
+        items:
+          $ref: '#/definitions/scraper.NormalizedVacancy'
+        type: array
+    type: object
+  vacancies.ScraperWebhookResponse:
+    properties:
+      data:
+        properties:
+          upserted:
+            type: integer
+        type: object
+    type: object
+  vacancies.UpdateVacancyInput:
+    properties:
+      brand_color:
+        $ref: '#/definitions/validation.Sometimes-string'
+      card_variant:
+        $ref: '#/definitions/validation.Sometimes-string'
+      category:
+        $ref: '#/definitions/validation.Sometimes-string'
+      company:
+        $ref: '#/definitions/validation.Sometimes-string'
+      company_initial:
+        $ref: '#/definitions/validation.Sometimes-string'
+      description:
+        $ref: '#/definitions/validation.Sometimes-string'
+      employment_type:
+        $ref: '#/definitions/validation.Sometimes-string'
+      interview_stages:
+        $ref: '#/definitions/validation.Sometimes-array_vacancies_InterviewStageInput'
+      is_featured:
+        $ref: '#/definitions/validation.Sometimes-bool'
+      location:
+        $ref: '#/definitions/validation.Sometimes-string'
+      posted_at:
+        $ref: '#/definitions/validation.Sometimes-string'
+      requirements:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      salary:
+        $ref: '#/definitions/validation.Sometimes-string'
+      tags:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      title:
+        $ref: '#/definitions/validation.Sometimes-string'
+      workplace_type:
+        $ref: '#/definitions/validation.Sometimes-string'
+    type: object
+  vacancies.VacanciesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.Vacancy'
+        type: array
+    type: object
+  vacancies.VacancyInput:
+    properties:
+      brand_color:
+        type: string
+      card_variant:
+        type: string
+      category:
+        type: string
+      company:
+        type: string
+      company_initial:
+        type: string
+      description:
+        type: string
+      employment_type:
+        type: string
+      interview_stages:
+        items:
+          $ref: '#/definitions/vacancies.InterviewStageInput'
+        type: array
+      is_featured:
+        type: boolean
+      location:
+        type: string
+      posted_at:
+        type: string
+      requirements:
+        items:
+          type: string
+        type: array
+      salary:
+        type: string
+      tags:
+        items:
+          type: string
+        type: array
+      title:
+        type: string
+      workplace_type:
+        type: string
+    type: object
+  vacancies.VacancyResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.Vacancy'
     type: object
   validation.Sometimes-array_models_CertificationItem:
     properties:
@@ -1144,6 +1275,15 @@ definitions:
       value:
         items:
           type: string
+        type: array
+    type: object
+  validation.Sometimes-array_vacancies_InterviewStageInput:
+    properties:
+      present:
+        type: boolean
+      value:
+        items:
+          $ref: '#/definitions/vacancies.InterviewStageInput'
         type: array
     type: object
   validation.Sometimes-bool:
@@ -1882,24 +2022,22 @@ paths:
       summary: Stream Hunter AI discovery via SSE
       tags:
       - Hunter Agent
-  /v1/jobs:
+  /v1/internal/scraper/targets:
     get:
       parameters:
-      - description: Category filter (all, remote, tech, design, finance)
-        in: query
-        name: category
+      - description: Unix epoch seconds timestamp
+        in: header
+        name: X-JobHub-Timestamp
+        required: true
         type: string
-      - description: Search by title, company, or location
-        in: query
-        name: search
+      - description: HMAC-SHA256 digest over request URI (sha256=...)
+        in: header
+        name: X-JobHub-Signature
+        required: true
         type: string
-      - description: Max items (1-100)
+      - description: Max targets (1-100)
         in: query
         name: limit
-        type: integer
-      - description: Offset
-        in: query
-        name: offset
         type: integer
       produces:
       - application/json
@@ -1907,122 +2045,98 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/jobs.VacanciesResponse'
-      summary: List job vacancies
+            $ref: '#/definitions/vacancies.ScraperTargetsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: List due scrape targets for external scraper worker
       tags:
       - Jobs
+  /v1/internal/scraper/targets/{target}/ack:
     post:
       consumes:
       - application/json
       parameters:
-      - description: Vacancy payload
+      - description: Scrape target ID
+        in: path
+        name: target
+        required: true
+        type: integer
+      - description: Unix epoch seconds timestamp
+        in: header
+        name: X-JobHub-Timestamp
+        required: true
+        type: string
+      - description: HMAC-SHA256 digest over raw body (sha256=...)
+        in: header
+        name: X-JobHub-Signature
+        required: true
+        type: string
+      - description: Execution outcome
         in: body
         name: payload
-        required: true
         schema:
-          $ref: '#/definitions/jobs.JobInput'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/jobs.VacancyResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/system.ValidationErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Create a job vacancy
-      tags:
-      - Jobs
-  /v1/jobs/{vacancy}:
-    delete:
-      parameters:
-      - description: Vacancy ID
-        in: path
-        name: vacancy
-        required: true
-        type: integer
-      responses:
-        "204":
-          description: No Content
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Delete a job vacancy
-      tags:
-      - Jobs
-    get:
-      parameters:
-      - description: Vacancy ID
-        in: path
-        name: vacancy
-        required: true
-        type: integer
+          $ref: '#/definitions/vacancies.ScrapeTargetAckInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/jobs.VacancyResponse'
+            $ref: '#/definitions/vacancies.ScrapeTargetAckResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/system.ErrorResponse'
-      summary: Show a job vacancy
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      summary: Acknowledge scrape target execution
       tags:
       - Jobs
-    put:
+  /v1/internal/scraper/webhook:
+    post:
       consumes:
       - application/json
       parameters:
-      - description: Vacancy ID
-        in: path
-        name: vacancy
+      - description: Unix epoch seconds timestamp
+        in: header
+        name: X-JobHub-Timestamp
         required: true
-        type: integer
-      - description: Fields to update
+        type: string
+      - description: HMAC-SHA256 digest (sha256=...)
+        in: header
+        name: X-JobHub-Signature
+        required: true
+        type: string
+      - description: Normalized vacancy batch
         in: body
         name: payload
         required: true
         schema:
-          $ref: '#/definitions/jobs.UpdateJobInput'
+          $ref: '#/definitions/vacancies.ScraperWebhookInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/jobs.VacancyResponse'
+            $ref: '#/definitions/vacancies.ScraperWebhookResponse'
         "401":
           description: Unauthorized
-          schema:
-            $ref: '#/definitions/system.ErrorResponse'
-        "404":
-          description: Not Found
           schema:
             $ref: '#/definitions/system.ErrorResponse'
         "422":
           description: Unprocessable Entity
           schema:
             $ref: '#/definitions/system.ValidationErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Update a job vacancy
+      summary: Ingest vacancies from external scraper worker
       tags:
       - Jobs
   /v1/pipeline:
@@ -2217,6 +2331,162 @@ paths:
       summary: Update pipeline stage
       tags:
       - Pipeline
+  /v1/vacancies:
+    get:
+      parameters:
+      - description: Category filter (all, remote, tech, product, design, marketing,
+          sales, finance, operations, general)
+        in: query
+        name: category
+        type: string
+      - description: Search by title, company, or location
+        in: query
+        name: search
+        type: string
+      - description: ISO-2 country code filter (e.g. ID, SG, US)
+        in: query
+        name: country
+        type: string
+      - description: Workplace type filter (Remote, Hybrid, On-Site)
+        in: query
+        name: workplace_type
+        type: string
+      - description: Include worldwide Remote roles with country filter (default true)
+        in: query
+        name: include_remote
+        type: boolean
+      - description: Max items (1-100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/vacancies.VacanciesResponse'
+      summary: List job vacancies
+      tags:
+      - Vacancies
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Vacancy payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/vacancies.VacancyInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/vacancies.VacancyResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a job vacancy
+      tags:
+      - Vacancies
+  /v1/vacancies/{vacancy}:
+    delete:
+      parameters:
+      - description: Vacancy ID
+        in: path
+        name: vacancy
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a job vacancy
+      tags:
+      - Vacancies
+    get:
+      parameters:
+      - description: Vacancy ID
+        in: path
+        name: vacancy
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/vacancies.VacancyResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: Show a job vacancy
+      tags:
+      - Vacancies
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Vacancy ID
+        in: path
+        name: vacancy
+        required: true
+        type: integer
+      - description: Fields to update
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/vacancies.UpdateVacancyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/vacancies.VacancyResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update a job vacancy
+      tags:
+      - Vacancies
   /version:
     get:
       description: Returns the installed Laravel for Go framework version.
