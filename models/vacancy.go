@@ -11,9 +11,10 @@ const (
 	WorkplaceHybrid = "Hybrid"
 	WorkplaceOnSite = "On-Site"
 
-	EmploymentFullTime = "Full-time"
-	EmploymentContract = "Contract"
-	EmploymentPartTime = "Part-time"
+	EmploymentFullTime   = "Full-time"
+	EmploymentContract   = "Contract"
+	EmploymentPartTime   = "Part-time"
+	EmploymentInternship = "Internship"
 )
 
 type InterviewStage struct {
@@ -45,6 +46,14 @@ type Vacancy struct {
 	SourceProvider  string                    `json:"source_provider" db:",default"`
 	ExternalID      *string                   `json:"external_id"`
 	RawURL          *string                   `json:"raw_url"`
+	CountryCode     *string                   `json:"country_code,omitempty"`
+	SalaryMin       *int64                    `json:"salary_min,omitempty"`
+	SalaryMax       *int64                    `json:"salary_max,omitempty"`
+	SalaryCurrency  *string                   `json:"salary_currency,omitempty"`
+	SalaryPeriod    *string                   `json:"salary_period,omitempty"`
+	ApplyEmail      *string                   `json:"apply_email,omitempty"`
+	DedupeHash      *string                   `json:"-"`
+	LastSeenAt      *time.Time                `json:"last_seen_at,omitempty"`
 	IsActive        bool                      `json:"is_active" db:",default"`
 	CreatedAt       time.Time                 `json:"created_at"`
 	UpdatedAt       time.Time                 `json:"updated_at"`

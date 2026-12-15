@@ -1,4 +1,4 @@
-package jobs
+package vacancies
 
 import (
 	"cmp"
@@ -18,17 +18,17 @@ var _ = system.ValidationErrorResponse{}
 // Store creates a new job vacancy record.
 //
 //	@Summary	Create a job vacancy
-//	@Tags		Jobs
+//	@Tags		Vacancies
 //	@Security	BearerAuth
 //	@Accept		json
 //	@Produce	json
-//	@Param		payload	body		JobInput	true	"Vacancy payload"
+//	@Param		payload	body		VacancyInput	true	"Vacancy payload"
 //	@Success	201		{object}	VacancyResponse
 //	@Failure	401		{object}	system.ErrorResponse
 //	@Failure	422		{object}	system.ValidationErrorResponse
-//	@Router		/v1/jobs [post]
+//	@Router		/v1/vacancies [post]
 func Store(r *web.Request) *web.Response {
-	form, err := r.Validate[JobInput]()
+	form, err := r.Validate[VacancyInput]()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -63,24 +63,24 @@ func Store(r *web.Request) *web.Response {
 // Update modifies an existing job vacancy.
 //
 //	@Summary	Update a job vacancy
-//	@Tags		Jobs
+//	@Tags		Vacancies
 //	@Security	BearerAuth
 //	@Accept		json
 //	@Produce	json
 //	@Param		vacancy	path		int				true	"Vacancy ID"
-//	@Param		payload	body		UpdateJobInput	true	"Fields to update"
+//	@Param		payload	body		UpdateVacancyInput	true	"Fields to update"
 //	@Success	200		{object}	VacancyResponse
 //	@Failure	401		{object}	system.ErrorResponse
 //	@Failure	404		{object}	system.ErrorResponse
 //	@Failure	422		{object}	system.ValidationErrorResponse
-//	@Router		/v1/jobs/{vacancy} [put]
+//	@Router		/v1/vacancies/{vacancy} [put]
 func Update(r *web.Request) *web.Response {
 	vacancy, err := model.FromRoute[models.Vacancy](r, "vacancy")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	form, err := r.Validate[UpdateJobInput]()
+	form, err := r.Validate[UpdateVacancyInput]()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -120,13 +120,13 @@ func Update(r *web.Request) *web.Response {
 // Destroy deletes an existing job vacancy.
 //
 //	@Summary	Delete a job vacancy
-//	@Tags		Jobs
+//	@Tags		Vacancies
 //	@Security	BearerAuth
 //	@Param		vacancy	path	int	true	"Vacancy ID"
 //	@Success	204
 //	@Failure	401	{object}	system.ErrorResponse
 //	@Failure	404	{object}	system.ErrorResponse
-//	@Router		/v1/jobs/{vacancy} [delete]
+//	@Router		/v1/vacancies/{vacancy} [delete]
 func Destroy(r *web.Request) *web.Response {
 	vacancy, err := model.FromRoute[models.Vacancy](r, "vacancy")
 	if err != nil {

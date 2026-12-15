@@ -3,11 +3,13 @@ package actions
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/app/ats"
+	"app/app/scraper"
 	"app/models"
 )
 
@@ -61,18 +63,74 @@ func SaveCandidateProfile(ctx context.Context, user *models.User, apply func(*mo
 			return nil, baseErr
 		}
 		apply(baseline)
+		normalizeProfileSalaryPreferences(baseline)
 		if createErr := model.Create(ctx, baseline); createErr != nil {
 			return nil, fmt.Errorf("create candidate profile: %w", createErr)
 		}
+		enqueueProfileScrapeDemand(ctx, baseline)
 		return baseline, nil
 	}
 
 	apply(&profile)
+	normalizeProfileSalaryPreferences(&profile)
 	if saveErr := model.Save(ctx, &profile); saveErr != nil {
 		return nil, fmt.Errorf("save candidate profile: %w", saveErr)
 	}
 
+	enqueueProfileScrapeDemand(ctx, &profile)
 	return &profile, nil
+}
+
+func normalizeProfileSalaryPreferences(p *models.CandidateProfile) {
+	if p == nil || p.Preferences == nil {
+		return
+	}
+	prefs := p.Preferences.V
+	if prefs.SalaryMin == nil && strings.TrimSpace(prefs.MinCompensation) != "" {
+		parsed := scraper.ParseSalary(prefs.MinCompensation, "")
+		if parsed.Min != nil {
+			prefs.SalaryMin = parsed.Min
+			if parsed.Currency != nil && prefs.SalaryCurrency == "" {
+				prefs.SalaryCurrency = *parsed.Currency
+			}
+			if parsed.Period != nil && prefs.SalaryPeriod == "" {
+				prefs.SalaryPeriod = *parsed.Period
+			}
+			p.Preferences.V = prefs
+		}
+	}
+}
+
+func enqueueProfileScrapeDemand(ctx context.Context, p *models.CandidateProfile) {
+	if p == nil || p.Preferences == nil {
+		return
+	}
+	prefs := p.Preferences.V
+	workplace := ""
+	if len(prefs.WorkModels) == 1 {
+		workplace = prefs.WorkModels[0]
+	}
+	loc := p.Location
+	if len(prefs.TargetLocations) > 0 {
+		loc = prefs.TargetLocations[0]
+	}
+
+	enqueued := 0
+	for _, role := range prefs.TargetRoles {
+		if strings.TrimSpace(role) == "" {
+			continue
+		}
+		_ = RecordScrapeDemand(ctx, ScrapeDemandInput{
+			Query:         role,
+			Location:      loc,
+			WorkplaceType: workplace,
+			Category:      scraper.InferCategory("", role, ""),
+		})
+		enqueued++
+		if enqueued >= 2 {
+			break
+		}
+	}
 }
 
 func CalculateATSForUser(ctx context.Context, user *models.User, vacancyID int64, customRequirements []string) (ats.MatchResult, error) {

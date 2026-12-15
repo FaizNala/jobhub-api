@@ -11,9 +11,9 @@ import (
 	billinghandler "app/handlers/billing"
 	"app/handlers/cv"
 	"app/handlers/hunter"
-	"app/handlers/jobs"
 	"app/handlers/pipeline"
 	"app/handlers/system"
+	"app/handlers/vacancies"
 )
 
 func API(route *routing.Router, cfg *config.Config) {
@@ -28,14 +28,18 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Post("/oauth", authhandler.OAuth).Middleware(middleware.ThrottlePerMinute(20))
 	})
 
-	v1.Get("/jobs", jobs.Index).Name("jobs.index")
-	v1.Get("/jobs/{vacancy}", jobs.Show).Name("jobs.show")
+	v1.Get("/vacancies", vacancies.Index).Name("vacancies.index")
+	v1.Get("/vacancies/{vacancy}", vacancies.Show).Name("vacancies.show")
 
 	v1.Prefix("/billing").Group(func(route *routing.Router) {
 		route.Get("/plans", billinghandler.Plans).Name("billing.plans.index")
 		route.Get("/packages", billinghandler.Packages).Name("billing.packages.index")
 		route.Post("/webhook/{provider}", billinghandler.Webhook).Name("billing.webhook.store")
 	})
+
+	v1.Get("/internal/scraper/targets", vacancies.ListScrapeTargets).Name("internal.scraper.targets")
+	v1.Post("/internal/scraper/targets/{target}/ack", vacancies.AckScrapeTarget).Name("internal.scraper.targets.ack")
+	v1.Post("/internal/scraper/webhook", vacancies.IngestWebhook).Name("internal.scraper.webhook")
 
 	protected := v1.Middleware(auth.Via(authhandler.ResolveTokenUser), middleware.ThrottlePerMinute(60))
 	protected.Prefix("/auth").Group(func(route *routing.Router) {
@@ -44,10 +48,10 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Post("/logout-all", authhandler.LogoutAll)
 	})
 
-	protected.Post("/jobs", jobs.Store).Name("jobs.store")
-	protected.Put("/jobs/{vacancy}", jobs.Update).Name("jobs.update")
-	protected.Patch("/jobs/{vacancy}", jobs.Update)
-	protected.Delete("/jobs/{vacancy}", jobs.Destroy).Name("jobs.destroy")
+	protected.Post("/vacancies", vacancies.Store).Name("vacancies.store")
+	protected.Put("/vacancies/{vacancy}", vacancies.Update).Name("vacancies.update")
+	protected.Patch("/vacancies/{vacancy}", vacancies.Update)
+	protected.Delete("/vacancies/{vacancy}", vacancies.Destroy).Name("vacancies.destroy")
 
 	protected.Prefix("/pipeline").Group(func(route *routing.Router) {
 		route.Get("/", pipeline.Index).Name("pipeline.index")
