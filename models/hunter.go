@@ -18,10 +18,11 @@ const (
 )
 
 type HunterStatusStep struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Status    string `json:"status"`
-	Timestamp int64  `json:"timestamp"`
+	ID        string         `json:"id"`
+	Label     string         `json:"label"`
+	Status    string         `json:"status"`
+	Timestamp int64          `json:"timestamp"`
+	Meta      map[string]any `json:"meta,omitempty"`
 }
 
 type HunterSession struct {

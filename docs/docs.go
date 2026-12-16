@@ -777,7 +777,8 @@ const docTemplate = `{
         "/v1/hunter/prompt": {
             "post": {
                 "consumes": [
-                    "application/json"
+                    "application/json",
+                    "multipart/form-data"
                 ],
                 "produces": [
                     "application/json"
@@ -1055,7 +1056,8 @@ const docTemplate = `{
         "/v1/hunter/sessions/{session}/stream": {
             "post": {
                 "consumes": [
-                    "application/json"
+                    "application/json",
+                    "multipart/form-data"
                 ],
                 "produces": [
                     "text/event-stream"
@@ -2691,6 +2693,9 @@ const docTemplate = `{
         "hunter.PromptInput": {
             "type": "object",
             "properties": {
+                "file": {
+                    "$ref": "#/definitions/web.Upload"
+                },
                 "idempotency_key": {
                     "type": "string"
                 },
@@ -3084,6 +3089,10 @@ const docTemplate = `{
                 },
                 "label": {
                     "type": "string"
+                },
+                "meta": {
+                    "type": "object",
+                    "additionalProperties": {}
                 },
                 "status": {
                     "type": "string"
@@ -4104,6 +4113,20 @@ const docTemplate = `{
                 },
                 "value": {
                     "type": "string"
+                }
+            }
+        },
+        "web.Upload": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "description": "Name is the base filename supplied by the client, stripped of any\ndirectory path. Treat Name as untrusted input and never use it directly\nas a filesystem path.",
+                    "type": "string"
+                },
+                "size": {
+                    "description": "Size is the uploaded file's size in bytes.",
+                    "type": "integer",
+                    "format": "int64"
                 }
             }
         }

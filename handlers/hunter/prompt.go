@@ -2,6 +2,7 @@ package hunter
 
 import (
 	"errors"
+	"io"
 	"net/http"
 
 	"go.laravel.com/validation"
@@ -14,16 +15,20 @@ import (
 	"app/models"
 )
 
+const maxHunterAttachmentBytes = 5 << 20
+
 type PromptInput struct {
-	SessionID      int64  `json:"session_id"`
-	Prompt         string `json:"prompt"`
-	IdempotencyKey string `json:"idempotency_key"`
+	SessionID      int64       `json:"session_id"`
+	Prompt         string      `json:"prompt"`
+	IdempotencyKey string      `json:"idempotency_key"`
+	File           *web.Upload `json:"file"`
 }
 
 func (f *PromptInput) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Prompt, rule.Required, rule.Min(2), rule.Max(2000)),
+		rule.Field(&f.Prompt, rule.When(f.File == nil, rule.Required, rule.Min(2)), rule.Max(2000)),
 		rule.Field(&f.IdempotencyKey, rule.Max(120)),
+		rule.Field(&f.File, rule.Max(5120), rule.Extensions("pdf"), rule.Mimes("pdf")),
 	)
 }
 
@@ -36,7 +41,7 @@ type PromptResponse struct {
 //	@Summary	Send Hunter AI prompt (JSON fallback)
 //	@Tags		Hunter Agent
 //	@Security	BearerAuth
-//	@Accept		json
+//	@Accept		json,mpfd
 //	@Produce	json
 //	@Param		payload	body		PromptInput	true	"Hunter prompt payload"
 //	@Success	201		{object}	PromptResponse
@@ -56,7 +61,12 @@ func StorePrompt(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	prep, err := actions.PrepareHunterExecution(r, user, form.SessionID, form.Prompt, form.IdempotencyKey)
+	attachment, errResp := readOptionalPDFAttachment(form.File)
+	if errResp != nil {
+		return errResp
+	}
+
+	prep, err := actions.PrepareHunterExecution(r, user, form.SessionID, form.Prompt, form.IdempotencyKey, attachment)
 	if err != nil {
 		return mapHunterPrepError(err)
 	}
@@ -78,7 +88,7 @@ func StorePrompt(r *web.Request) *web.Response {
 //	@Summary	Stream Hunter AI discovery via SSE
 //	@Tags		Hunter Agent
 //	@Security	BearerAuth
-//	@Accept		json
+//	@Accept		json,mpfd
 //	@Produce	text/event-stream
 //	@Param		session	path		int			true	"Session ID"
 //	@Param		payload	body		PromptInput	true	"Hunter prompt payload"
@@ -102,7 +112,12 @@ func StreamPrompt(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	prep, err := actions.PrepareHunterExecution(r, user, session.ID, form.Prompt, form.IdempotencyKey)
+	attachment, errResp := readOptionalPDFAttachment(form.File)
+	if errResp != nil {
+		return errResp
+	}
+
+	prep, err := actions.PrepareHunterExecution(r, user, session.ID, form.Prompt, form.IdempotencyKey, attachment)
 	if err != nil {
 		return mapHunterPrepError(err)
 	}
@@ -137,6 +152,28 @@ func StreamPrompt(r *web.Request) *web.Response {
 
 		return send(web.Event{Name: "done", Data: outcome})
 	})
+}
+
+func readOptionalPDFAttachment(upload *web.Upload) (*ai.HunterAttachment, *web.Response) {
+	if upload == nil {
+		return nil, nil
+	}
+	file, err := upload.Open()
+	if err != nil {
+		return nil, web.Fail(err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, maxHunterAttachmentBytes+1))
+	_ = file.Close()
+	if readErr != nil {
+		return nil, web.Fail(readErr)
+	}
+	if len(data) > maxHunterAttachmentBytes {
+		return nil, web.Abortf(http.StatusUnprocessableEntity, "Uploaded PDF exceeds the 5 MB limit.")
+	}
+	return &ai.HunterAttachment{
+		Name: upload.Name,
+		Data: data,
+	}, nil
 }
 
 func mapHunterPrepError(err error) *web.Response {
