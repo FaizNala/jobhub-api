@@ -30,6 +30,10 @@ func FetchSourceVacancies(ctx context.Context, cfg services.ScraperConfig, sourc
 		return fetchLever(ctx, timeout, source, slug)
 	case models.ScraperProviderAshby:
 		return fetchAshby(ctx, timeout, source, slug)
+	case models.ScraperProviderWorkable:
+		return fetchWorkable(ctx, timeout, source, slug)
+	case models.ScraperProviderSmartRecruiters:
+		return fetchSmartRecruiters(ctx, timeout, source, source.BoardSlug)
 	case models.ScraperProviderRemotive:
 		query := ""
 		if !strings.EqualFold(strings.TrimSpace(source.BoardSlug), "all") {
@@ -227,6 +231,18 @@ func fetchAshby(ctx context.Context, timeout time.Duration, source models.Vacanc
 		}
 	}
 	return out, nil
+}
+
+func joinLocationParts(city, country string) string {
+	c := strings.TrimSpace(city)
+	co := strings.TrimSpace(country)
+	if c != "" && co != "" {
+		return c + ", " + co
+	}
+	if c != "" {
+		return c
+	}
+	return co
 }
 
 func normalizeDatePrefix(raw string) *string {

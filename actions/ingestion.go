@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -27,15 +28,22 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 	}
 
 	now := date.Now(ctx).UTC()
+	staleCutoff := now.AddDate(0, 0, -30)
 	deduped := make([]scraper.NormalizedVacancy, 0, len(inputs))
 	indexByProviderKey := make(map[string]int, len(inputs))
 	seenDedupeHash := make(map[string]struct{}, len(inputs))
 	candidateHashes := make([]string, 0, len(inputs))
+	candidateExtIDs := make([]string, 0, len(inputs))
 
 	for _, raw := range inputs {
 		norm, ok := scraper.NormalizeVacancy(raw)
 		if !ok {
 			continue
+		}
+		if norm.PostedAt != nil {
+			if parsedDate, parseErr := time.Parse("2006-01-02", *norm.PostedAt); parseErr == nil && parsedDate.Before(staleCutoff) {
+				continue
+			}
 		}
 
 		providerKey := norm.SourceProvider + "|" + norm.ExternalID
@@ -51,10 +59,27 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 		indexByProviderKey[providerKey] = len(deduped)
 		deduped = append(deduped, norm)
 		candidateHashes = append(candidateHashes, norm.DedupeHash)
+		candidateExtIDs = append(candidateExtIDs, norm.ExternalID)
 	}
 
 	if len(deduped) == 0 {
 		return 0, nil
+	}
+
+	// Preserve existing hydrated descriptions when list-only scrapes re-upsert the same posting.
+	existingByProviderKey := make(map[string]models.Vacancy)
+	if len(candidateExtIDs) > 0 {
+		existingOwnRows, err := model.Query[models.Vacancy]().
+			WhereIn("external_id", candidateExtIDs).
+			Get(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("lookup existing provider vacancies: %w", err)
+		}
+		for _, row := range existingOwnRows {
+			if row.ExternalID != nil && *row.ExternalID != "" {
+				existingByProviderKey[row.SourceProvider+"|"+*row.ExternalID] = row
+			}
+		}
 	}
 
 	// Detect existing active vacancies with the same dedupe_hash from a different source to prevent cross-source duplicates.
@@ -83,6 +108,20 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 			if existing.SourceProvider != norm.SourceProvider || !sameExternal {
 				crossMatchedIDs = append(crossMatchedIDs, existing.ID)
 				continue
+			}
+		}
+
+		if existingOwn, hasOwn := existingByProviderKey[norm.SourceProvider+"|"+norm.ExternalID]; hasOwn {
+			incomingEmpty := norm.Description == nil || strings.TrimSpace(*norm.Description) == ""
+			if incomingEmpty && existingOwn.Description != nil && strings.TrimSpace(*existingOwn.Description) != "" {
+				norm.Description = existingOwn.Description
+				if len(norm.Requirements) == 0 && len(existingOwn.Requirements.V) > 0 {
+					norm.Requirements = existingOwn.Requirements.V
+				}
+				if norm.ApplyEmail == nil && existingOwn.ApplyEmail != nil {
+					norm.ApplyEmail = existingOwn.ApplyEmail
+				}
+				norm.Tags = scraper.ExtractSkillTags(norm.Tags, norm.Title, *norm.Description)
 			}
 		}
 
@@ -183,10 +222,26 @@ func SyncActiveVacancySources(ctx context.Context) (*SyncSummary, error) {
 	summary := &SyncSummary{
 		FailedBoards: []string{},
 	}
+	lastProviderCall := make(map[string]time.Time)
 
 	for _, source := range sources {
+		if cfg.ProviderDelay > 0 {
+			if prev, seen := lastProviderCall[source.Provider]; seen {
+				if wait := cfg.ProviderDelay - time.Since(prev); wait > 0 {
+					timer := time.NewTimer(wait)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return summary, ctx.Err()
+					case <-timer.C:
+					}
+				}
+			}
+		}
+
 		summary.SourcesProcessed++
 		items, fetchErr := scraper.FetchSourceVacancies(ctx, cfg, source)
+		lastProviderCall[source.Provider] = time.Now()
 		if fetchErr != nil {
 			errMsg := trimBoardError(fetchErr.Error())
 			_ = model.Update(ctx, &source, db.Values{
@@ -214,6 +269,11 @@ func SyncActiveVacancySources(ctx context.Context) (*SyncSummary, error) {
 			return summary, fmt.Errorf("update vacancy source state: %w", updErr)
 		}
 		summary.VacanciesUpserted += upserted
+
+		if strings.EqualFold(source.Provider, models.ScraperProviderWorkable) ||
+			strings.EqualFold(source.Provider, models.ScraperProviderSmartRecruiters) {
+			hydrateATSSourceVacancies(ctx, cfg, source, items, 60)
+		}
 	}
 
 	return summary, nil
@@ -226,6 +286,7 @@ func ExpireStaleVacancies(ctx context.Context, maxAgeDays int) (int64, error) {
 	}
 	now := date.Now(ctx).UTC()
 	cutoff := now.AddDate(0, 0, -maxAgeDays)
+	cutoffDate := cutoff.Format("2006-01-02")
 
 	expired, err := db.Table("vacancies").
 		WhereEq("is_active", true).
@@ -234,6 +295,9 @@ func ExpireStaleVacancies(ctx context.Context, maxAgeDays int) (int64, error) {
 			return g.Where("last_seen_at", "<", cutoff).
 				OrWhereGroup(func(inner *db.Query) *db.Query {
 					return inner.WhereNull("last_seen_at").Where("updated_at", "<", cutoff)
+				}).
+				OrWhereGroup(func(stalePosted *db.Query) *db.Query {
+					return stalePosted.WhereNotNull("posted_at").Where("posted_at", "<", cutoffDate)
 				})
 		}).
 		Update(ctx, db.Values{

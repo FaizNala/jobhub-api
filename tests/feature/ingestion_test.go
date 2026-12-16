@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -583,4 +584,467 @@ func TestScraperTargetAckAdvancesCooldownAndValidatesHMAC(t *testing.T) {
 		GetJSON(listPath).
 		AssertOK()
 	res.AssertDontSee("product designer")
+}
+
+func TestWorkableAndSmartRecruitersConnectorsNormalizeIndonesiaVacancies(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	httpclienttest.New(client).
+		Respond("apply.workable.com/api/v3/accounts/nusantara-pay/jobs", httpclienttest.JSON(map[string]any{
+			"nextPage": "",
+			"results": []map[string]any{
+				{
+					"title":      "Backend Engineer - Money",
+					"shortcode":  "WK1234",
+					"type":       "full",
+					"remote":     true,
+					"workplace":  "remote",
+					"state":      "published",
+					"department": []string{"Engineering"},
+					"published":  "2026-12-10T00:00:00.000Z",
+					"location": map[string]any{
+						"country":     "Indonesia",
+						"countryCode": "ID",
+						"city":        "Jakarta",
+					},
+				},
+			},
+		})).
+		Respond("apply.workable.com/api/v2/accounts/nusantara-pay/jobs/WK1234", httpclienttest.JSON(map[string]any{
+			"description":  "<p>Design resilient Go payment services for Indonesian merchants.</p>",
+			"requirements": "<ul><li>Minimal 3 tahun pengalaman Golang dan PostgreSQL.</li></ul>",
+		})).
+		Respond("api.smartrecruiters.com/v1/companies/KopiCo/postings/744000167078209", httpclienttest.JSON(map[string]any{
+			"jobAd": map[string]any{
+				"sections": map[string]any{
+					"jobDescription": map[string]any{"text": "<p>Lead monthly closing and financial reporting across Indonesia units.</p>"},
+					"qualifications": map[string]any{"text": "<ul><li>Minimum 2 years in Financial Modeling and SQL.</li></ul>"},
+				},
+			},
+		})).
+		Respond("api.smartrecruiters.com/v1/companies/KopiCo/postings*", httpclienttest.JSON(map[string]any{
+			"content": []map[string]any{
+				{
+					"id":           "744000167078209",
+					"name":         "Analyst, Finance Solutions Excellence",
+					"releasedDate": "2026-12-15T01:57:08.712Z",
+					"company":      map[string]any{"identifier": "KopiCo", "name": "KopiCo"},
+					"location": map[string]any{
+						"city":         "Jakarta",
+						"country":      "id",
+						"remote":       false,
+						"hybrid":       true,
+						"fullLocation": "Jakarta, , Indonesia",
+					},
+					"function":         map[string]any{"label": "Finance"},
+					"typeOfEmployment": map[string]any{"label": "Full-time"},
+				},
+			},
+		}))
+
+	wkSrc := models.VacancySource{
+		Provider:        models.ScraperProviderWorkable,
+		BoardSlug:       "nusantara-pay",
+		CompanyName:     "NusantaraPay",
+		DefaultCategory: "finance",
+		IsActive:        true,
+	}
+	srSrc := models.VacancySource{
+		Provider:        models.ScraperProviderSmartRecruiters,
+		BoardSlug:       "KopiCo:id",
+		CompanyName:     "KopiCo",
+		DefaultCategory: "tech",
+		IsActive:        true,
+	}
+	if err := model.Create(ctx, &wkSrc); err != nil {
+		t.Fatalf("create workable source: %v", err)
+	}
+	if err := model.Create(ctx, &srSrc); err != nil {
+		t.Fatalf("create smartrecruiters source: %v", err)
+	}
+
+	summary, err := actions.SyncActiveVacancySources(ctx)
+	if err != nil {
+		t.Fatalf("SyncActiveVacancySources failed: %v", err)
+	}
+	if summary.SourcesProcessed != 2 || summary.VacanciesUpserted != 2 || len(summary.FailedBoards) != 0 {
+		t.Fatalf("unexpected sync summary: %+v", summary)
+	}
+
+	wkVac, err := model.Query[models.Vacancy]().WhereEq("source_provider", "workable").WhereEq("external_id", "WK1234").First(ctx)
+	if err != nil {
+		t.Fatalf("load workable vacancy: %v", err)
+	}
+	if wkVac.CountryCode == nil || *wkVac.CountryCode != "ID" || wkVac.WorkplaceType != models.WorkplaceRemote {
+		t.Fatalf("unexpected workable normalization: %+v", wkVac)
+	}
+	if wkVac.Description == nil || !strings.Contains(*wkVac.Description, "payment services") || len(wkVac.Requirements.V) == 0 {
+		t.Fatalf("expected hydrated workable description & requirements, got desc=%v req=%v", wkVac.Description, wkVac.Requirements.V)
+	}
+
+	srVac, err := model.Query[models.Vacancy]().WhereEq("source_provider", "smartrecruiters").WhereEq("external_id", "744000167078209").First(ctx)
+	if err != nil {
+		t.Fatalf("load smartrecruiters vacancy: %v", err)
+	}
+	if srVac.CountryCode == nil || *srVac.CountryCode != "ID" || srVac.WorkplaceType != models.WorkplaceHybrid || srVac.Location != "Jakarta, Indonesia" {
+		t.Fatalf("unexpected smartrecruiters normalization: %+v", srVac)
+	}
+	if srVac.Description == nil || !strings.Contains(*srVac.Description, "monthly closing") || len(srVac.Requirements.V) == 0 {
+		t.Fatalf("expected hydrated smartrecruiters description & requirements, got desc=%v req=%v", srVac.Description, srVac.Requirements.V)
+	}
+	if srVac.RawURL == nil || *srVac.RawURL != "https://jobs.smartrecruiters.com/KopiCo/744000167078209" {
+		t.Fatalf("unexpected smartrecruiters raw_url: %v", srVac.RawURL)
+	}
+}
+
+func TestFreshnessGateAndCompanyDiverseNewestFeed(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	now := time.Now().UTC()
+	freshDate := now.AddDate(0, 0, -1).Format("2006-01-02")
+	staleDate := now.AddDate(0, 0, -45).Format("2006-01-02")
+
+	upserted, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Old Archived Role",
+			Company:        "StaleCorp",
+			Location:       "Jakarta, Indonesia",
+			PostedAt:       &staleDate,
+			SourceProvider: "dealls",
+			ExternalID:     "stale-1",
+		},
+		{
+			Title:          "Accountant",
+			Company:        "Warung Maju",
+			Location:       "Yogyakarta, Indonesia",
+			PostedAt:       &freshDate,
+			SourceProvider: "kalibrr",
+			ExternalID:     "wm-1",
+		},
+		{
+			Title:          "Store Supervisor A",
+			Company:        "Kopi Nusantara",
+			Location:       "Jakarta, Indonesia",
+			PostedAt:       &freshDate,
+			SourceProvider: "dealls",
+			ExternalID:     "kn-1",
+		},
+		{
+			Title:          "Store Supervisor B",
+			Company:        "Kopi Nusantara",
+			Location:       "Bandung, Indonesia",
+			PostedAt:       &freshDate,
+			SourceProvider: "dealls",
+			ExternalID:     "kn-2",
+		},
+		{
+			Title:          "Store Supervisor C",
+			Company:        "Kopi Nusantara",
+			Location:       "Surabaya, Indonesia",
+			PostedAt:       &freshDate,
+			SourceProvider: "dealls",
+			ExternalID:     "kn-3",
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertNormalizedVacancies failed: %v", err)
+	}
+	if upserted != 4 {
+		t.Fatalf("expected 4 fresh vacancies upserted and 1 stale skipped, got %d", upserted)
+	}
+
+	res := client.GetJSON("/api/v1/vacancies?country=ID&limit=4").
+		AssertOK().
+		AssertDontSee("Old Archived Role").
+		JSON[struct {
+		Data []models.Vacancy `json:"data"`
+	}]()
+
+	if len(res.Data) != 4 {
+		t.Fatalf("expected 4 diversified ID vacancies, got %d", len(res.Data))
+	}
+	// Third slot should diversify to Warung Maju rather than 3 consecutive Kopi Nusantara roles.
+	if res.Data[2].Company != "Warung Maju" {
+		t.Fatalf("expected Warung Maju in slot 2 for company diversity, got %q", res.Data[2].Company)
+	}
+}
+
+func TestScraperWebhookAcceptsRich50VacancyBatchOverDefaultFieldLimit(t *testing.T) {
+	const secret = "test-scraper-secret"
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"SCRAPER_WEBHOOK_SECRET": secret,
+	}))
+
+	freshDate := time.Now().UTC().Format("2006-01-02")
+	vacanciesPayload := make([]map[string]any, 0, 50)
+	for i := range 50 {
+		vacanciesPayload = append(vacanciesPayload, map[string]any{
+			"title":           "Retail Operations Staff " + strconv.Itoa(i),
+			"company":         "UMKM Nusantara " + strconv.Itoa(i),
+			"location":        "Kab. Bogor, Jawa Barat, Indonesia",
+			"workplace_type":  "On-Site",
+			"employment_type": "Full-time",
+			"tags":            []string{"Retail", "UMKM", "Operations", "Inventory"},
+			"description":     "<p>Assist daily retail store operations.</p>",
+			"posted_at":       freshDate,
+			"source_provider": "glints",
+			"external_id":     "gl-rich-" + strconv.Itoa(i),
+			"raw_url":         "https://glints.com/id/opportunities/jobs/retail-staff/gl-rich-" + strconv.Itoa(i),
+			"country_code":    "ID",
+			"salary_min":      4500000,
+			"salary_max":      6000000,
+			"salary_currency": "IDR",
+			"salary_period":   "monthly",
+		})
+	}
+
+	body, err := json.Marshal(map[string]any{"vacancies": vacanciesPayload})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	nowTS := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	client.WithHeader("X-JobHub-Timestamp", nowTS).
+		WithHeader("X-JobHub-Signature", scraper.SignWebhook(secret, nowTS, body)).
+		PostBody("/api/v1/internal/scraper/webhook", "application/json", body).
+		AssertOK().
+		AssertJSONPath("data.upserted", 50)
+}
+
+func TestHydrationEndpointsAndReUpsertPreservesHydratedDetails(t *testing.T) {
+	const secret = "test-scraper-secret"
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"SCRAPER_WEBHOOK_SECRET": secret,
+	}))
+	ctx := client.Context()
+
+	freshDate := time.Now().UTC().Format("2006-01-02")
+	rawURL := "https://dealls.com/loker/kasir-store~kopi-umkm"
+	upserted, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Store Cashier",
+			Company:        "Kopi UMKM",
+			Location:       "Surabaya, Indonesia",
+			PostedAt:       &freshDate,
+			SourceProvider: "dealls",
+			ExternalID:     "d-hydrate-1",
+			RawURL:         &rawURL,
+		},
+	})
+	if err != nil || upserted != 1 {
+		t.Fatalf("seed unhydrated vacancy failed: upserted=%d err=%v", upserted, err)
+	}
+
+	nowTS := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	listPath := "/api/v1/internal/scraper/unhydrated?limit=10"
+	listRes := client.WithHeader("X-JobHub-Timestamp", nowTS).
+		WithHeader("X-JobHub-Signature", scraper.SignWebhook(secret, nowTS, []byte(listPath))).
+		GetJSON(listPath).
+		AssertOK().
+		JSON[struct {
+		Data []actions.HydrationCandidate `json:"data"`
+	}]()
+
+	if len(listRes.Data) != 1 || listRes.Data[0].ExternalID != "d-hydrate-1" {
+		t.Fatalf("expected 1 unhydrated dealls candidate, got %+v", listRes.Data)
+	}
+
+	hydratePayload, _ := json.Marshal(map[string]any{
+		"updates": []map[string]any{
+			{
+				"id":          listRes.Data[0].ID,
+				"description": "<p>Handle POS transactions daily.</p><h3>Requirements</h3><ul><li>Minimal lulusan SMA/SMK dan teliti dalam menghitung kas.</li></ul><p>Kirim CV ke hrd@kopiumkm.id</p>",
+			},
+		},
+	})
+	client.WithHeader("X-JobHub-Timestamp", nowTS).
+		WithHeader("X-JobHub-Signature", scraper.SignWebhook(secret, nowTS, hydratePayload)).
+		PostBody("/api/v1/internal/scraper/hydrate", "application/json", hydratePayload).
+		AssertOK().
+		AssertJSONPath("data.hydrated", 1)
+
+	// Re-upserting the same posting without description must preserve hydrated fields.
+	_, err = actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Store Cashier",
+			Company:        "Kopi UMKM",
+			Location:       "Surabaya, Indonesia",
+			PostedAt:       &freshDate,
+			SourceProvider: "dealls",
+			ExternalID:     "d-hydrate-1",
+			RawURL:         &rawURL,
+		},
+	})
+	if err != nil {
+		t.Fatalf("re-upsert failed: %v", err)
+	}
+
+	stored, err := model.Query[models.Vacancy]().WhereEq("external_id", "d-hydrate-1").First(ctx)
+	if err != nil {
+		t.Fatalf("load hydrated vacancy: %v", err)
+	}
+	if stored.Description == nil || !strings.Contains(*stored.Description, "POS transactions") {
+		t.Fatalf("expected preserved hydrated description, got %v", stored.Description)
+	}
+	if len(stored.Requirements.V) == 0 || stored.ApplyEmail == nil || *stored.ApplyEmail != "hrd@kopiumkm.id" {
+		t.Fatalf("expected preserved requirements and apply_email, got req=%v email=%v", stored.Requirements.V, stored.ApplyEmail)
+	}
+}
+
+func TestHydrationRoundRobinAndBackoffStateMachine(t *testing.T) {
+	const secret = "test-scraper-secret"
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"SCRAPER_WEBHOOK_SECRET": secret,
+	}))
+	client.Freeze()
+	ctx := client.Context()
+
+	signNow := func(payload []byte) (string, string) {
+		ts := strconv.FormatInt(date.Now(client.Context()).UTC().Unix(), 10)
+		return ts, scraper.SignWebhook(secret, ts, payload)
+	}
+
+	// Boundary checks: unauthenticated -> 401, empty hydrate payload -> 422.
+	client.GetJSON("/api/v1/internal/scraper/unhydrated?limit=4").AssertUnauthorized()
+	ts0, sig0 := signNow([]byte(`{"updates":[]}`))
+	client.WithHeader("X-JobHub-Timestamp", ts0).
+		WithHeader("X-JobHub-Signature", sig0).
+		PostBody("/api/v1/internal/scraper/hydrate", "application/json", []byte(`{"updates":[]}`)).
+		AssertUnprocessable()
+
+	today := date.Now(ctx).UTC().Format("2006-01-02")
+	yesterday := date.Now(ctx).UTC().AddDate(0, 0, -1).Format("2006-01-02")
+	seeds := []scraper.NormalizedVacancy{}
+	for i := range 5 {
+		u := "https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/kh-" + strconv.Itoa(i)
+		seeds = append(seeds, scraper.NormalizedVacancy{
+			Title:          "Karirhub Role " + strconv.Itoa(i),
+			Company:        "UMKM " + strconv.Itoa(i),
+			Location:       "Jakarta, Indonesia",
+			PostedAt:       &today,
+			SourceProvider: "karirhub",
+			ExternalID:     "kh-" + strconv.Itoa(i),
+			RawURL:         &u,
+		})
+	}
+	glURL := "https://glints.com/id/opportunities/jobs/kasir/gl-1"
+	dlURL := "https://dealls.com/loker/admin~toko-maju"
+	seeds = append(seeds,
+		scraper.NormalizedVacancy{
+			Title:          "Glints Role",
+			Company:        "Toko Glints",
+			Location:       "Bandung, Indonesia",
+			PostedAt:       &yesterday,
+			SourceProvider: "glints",
+			ExternalID:     "gl-1",
+			RawURL:         &glURL,
+		},
+		scraper.NormalizedVacancy{
+			Title:          "Dealls Role",
+			Company:        "Toko Maju",
+			Location:       "Surabaya, Indonesia",
+			PostedAt:       &yesterday,
+			SourceProvider: "dealls",
+			ExternalID:     "dl-1",
+			RawURL:         &dlURL,
+		},
+	)
+	if _, err := actions.UpsertNormalizedVacancies(ctx, seeds); err != nil {
+		t.Fatalf("seed vacancies: %v", err)
+	}
+
+	// Round-robin limit=4 must include glints and dealls alongside karirhub despite newer karirhub dates.
+	listPath := "/api/v1/internal/scraper/unhydrated?limit=4"
+	tsList, sigList := signNow([]byte(listPath))
+	batchRes := client.WithHeader("X-JobHub-Timestamp", tsList).
+		WithHeader("X-JobHub-Signature", sigList).
+		GetJSON(listPath).
+		AssertOK().
+		JSON[struct {
+		Data []actions.HydrationCandidate `json:"data"`
+	}]()
+
+	if len(batchRes.Data) != 4 {
+		t.Fatalf("expected 4 round-robin candidates, got %d", len(batchRes.Data))
+	}
+	seenProviders := map[string]bool{}
+	var glintsID, deallsID int64
+	for _, c := range batchRes.Data {
+		seenProviders[c.SourceProvider] = true
+		if c.SourceProvider == "glints" {
+			glintsID = c.ID
+		}
+		if c.SourceProvider == "dealls" {
+			deallsID = c.ID
+		}
+	}
+	if !seenProviders["dealls"] || !seenProviders["glints"] || !seenProviders["karirhub"] {
+		t.Fatalf("expected round-robin across dealls, glints, karirhub; got %+v", seenProviders)
+	}
+
+	// Permanent failure on dealls retires immediately; transient failure #1 on glints backs off 1h.
+	failBody, _ := json.Marshal(map[string]any{
+		"failures": []map[string]any{
+			{"id": deallsID, "permanent": true},
+			{"id": glintsID, "permanent": false},
+		},
+	})
+	tsFail, sigFail := signNow(failBody)
+	client.WithHeader("X-JobHub-Timestamp", tsFail).
+		WithHeader("X-JobHub-Signature", sigFail).
+		PostBody("/api/v1/internal/scraper/hydrate", "application/json", failBody).
+		AssertOK().
+		AssertJSONPath("data.failed_recorded", 2)
+
+	// Immediately after failures, neither dealls nor glints may appear in unhydrated queue.
+	afterFail, err := actions.ListUnhydratedVacancies(client.Context(), 10)
+	if err != nil {
+		t.Fatalf("list after failure: %v", err)
+	}
+	for _, c := range afterFail {
+		if c.ID == deallsID || c.ID == glintsID {
+			t.Fatalf("expected failed items hidden immediately, still saw %+v", c)
+		}
+	}
+
+	// After 65 minutes, transient failure #1 returns while permanently retired dealls stays hidden.
+	client.Travel(65 * time.Minute)
+	afterBackoff1, err := actions.ListUnhydratedVacancies(client.Context(), 10)
+	if err != nil {
+		t.Fatalf("list after 65m: %v", err)
+	}
+	sawGlints := false
+	for _, c := range afterBackoff1 {
+		if c.ID == deallsID {
+			t.Fatalf("permanently retired item %d reappeared after backoff", deallsID)
+		}
+		if c.ID == glintsID {
+			sawGlints = true
+		}
+	}
+	if !sawGlints {
+		t.Fatalf("expected glints item %d to return after 1h backoff", glintsID)
+	}
+
+	// Two more transient failures (total 3) permanently retire glints even after +48h.
+	singleTransient, _ := json.Marshal(map[string]any{
+		"failures": []map[string]any{{"id": glintsID, "permanent": false}},
+	})
+	for range 2 {
+		if _, err := actions.ApplyVacancyHydrations(client.Context(), nil, []actions.HydrationFailure{{ID: glintsID, Permanent: false}}); err != nil {
+			t.Fatalf("record transient attempt: %v", err)
+		}
+	}
+	_ = singleTransient
+	client.Travel(48 * time.Hour)
+	after48h, err := actions.ListUnhydratedVacancies(client.Context(), 10)
+	if err != nil {
+		t.Fatalf("list after 48h: %v", err)
+	}
+	for _, c := range after48h {
+		if c.ID == deallsID || c.ID == glintsID {
+			t.Fatalf("expected retired items to stay excluded after 48h, saw %+v", c)
+		}
+	}
 }

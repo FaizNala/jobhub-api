@@ -41,6 +41,7 @@ type ScraperConfig struct {
 	DailySearchCap int
 	MaxBatchSize   int
 	Timeout        time.Duration
+	ProviderDelay  time.Duration
 }
 
 type Services struct {
@@ -80,6 +81,11 @@ func New(env *config.Env, app *laravel.App) Services {
 		dailySearchCap = 10
 	}
 
+	providerDelay := 2 * time.Second
+	if env.String("APP_ENV", "") == string(config.Testing) {
+		providerDelay = 0
+	}
+
 	return Services{
 		SwaggerEnabled: env.Bool("SWAGGER_ENABLED", !isProd),
 		Auth: AuthConfig{
@@ -110,6 +116,7 @@ func New(env *config.Env, app *laravel.App) Services {
 			DailySearchCap: dailySearchCap,
 			MaxBatchSize:   100,
 			Timeout:        15 * time.Second,
+			ProviderDelay:  providerDelay,
 		},
 	}
 }

@@ -16,6 +16,5 @@ var All = []db.Migration{
 	{Name: "2026_12_08_000008_create_ai_pricing_and_cv_audits_tables", Run: createAIPricingAndCVAuditsTables},
 	{Name: "2026_12_08_000009_create_hunter_tables", Run: createHunterTables},
 	{Name: "2026_12_11_000010_create_vacancy_sources_table", Run: createVacancySourcesTable},
-	{Name: "2026_12_14_000011_add_ingestion_metadata_to_vacancies", Run: addIngestionMetadataToVacancies},
 	{Name: "2026_12_14_000012_create_scrape_targets_table", Run: createScrapeTargetsTable},
 }

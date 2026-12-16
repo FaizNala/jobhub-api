@@ -1,6 +1,8 @@
 package vacancies
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"go.laravel.com/model"
@@ -76,13 +78,20 @@ func Index(r *web.Request) *web.Response {
 	cc := strings.ToUpper(strings.TrimSpace(filters.Country))
 	includeRemote := filters.IncludeRemote == nil || *filters.IncludeRemote
 	if cc != "" && includeRemote {
-		exact, exactErr := baseQuery().WhereEq("country_code", cc).OrderByDesc("is_featured").OrderByDesc("id").Limit(100).Get(r)
+		exact, exactErr := baseQuery().WhereEq("country_code", cc).OrderByDesc("is_featured").OrderByDesc("posted_at").OrderByDesc("id").Limit(150).Get(r)
 		if exactErr != nil {
 			return web.Fail(exactErr)
 		}
-		remote, remErr := baseQuery().WhereEq("workplace_type", models.WorkplaceRemote).WhereNull("country_code").OrderByDesc("is_featured").OrderByDesc("id").Limit(100).Get(r)
+		remote, remErr := baseQuery().WhereEq("workplace_type", models.WorkplaceRemote).WhereNull("country_code").OrderByDesc("is_featured").OrderByDesc("posted_at").OrderByDesc("id").Limit(100).Get(r)
 		if remErr != nil {
 			return web.Fail(remErr)
+		}
+
+		if profile == nil {
+			sortVacanciesNewestFirst(exact)
+			exact = diversifyVacanciesByCompany(exact, 2)
+			sortVacanciesNewestFirst(remote)
+			remote = diversifyVacanciesByCompany(remote, 2)
 		}
 
 		items := make([]models.Vacancy, 0, len(exact)+len(remote))
@@ -102,16 +111,20 @@ func Index(r *web.Request) *web.Response {
 	if cc != "" {
 		query = query.WhereEq("country_code", cc)
 	}
-	query = query.OrderByDesc("is_featured").OrderByDesc("id")
+	query = query.OrderByDesc("is_featured").OrderByDesc("posted_at").OrderByDesc("id")
 	if profile == nil {
-		if offset > 0 {
-			query = query.Offset(offset)
-		}
-		items, qErr := query.Limit(limit).Get(r)
+		windowSize := max(offset+limit, 150)
+		items, qErr := query.Limit(windowSize).Get(r)
 		if qErr != nil {
 			return web.Fail(qErr)
 		}
-		return web.JSON(map[string]any{"data": items})
+		sortVacanciesNewestFirst(items)
+		diversified := diversifyVacanciesByCompany(items, 2)
+		if offset >= len(diversified) {
+			return web.JSON(map[string]any{"data": []models.Vacancy{}})
+		}
+		end := min(len(diversified), offset+limit)
+		return web.JSON(map[string]any{"data": diversified[offset:end]})
 	}
 
 	items, qErr := query.Limit(100).Get(r)
@@ -142,4 +155,62 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return web.JSON(map[string]any{"data": vacancy})
+}
+
+func sortVacanciesNewestFirst(items []models.Vacancy) {
+	slices.SortStableFunc(items, func(a, b models.Vacancy) int {
+		if a.IsFeatured != b.IsFeatured {
+			if a.IsFeatured {
+				return -1
+			}
+			return 1
+		}
+		aDate, bDate := "", ""
+		if a.PostedAt != nil {
+			aDate = strings.TrimSpace(*a.PostedAt)
+		}
+		if b.PostedAt != nil {
+			bDate = strings.TrimSpace(*b.PostedAt)
+		}
+		if aDate != bDate {
+			if aDate == "" {
+				return 1
+			}
+			if bDate == "" {
+				return -1
+			}
+			return strings.Compare(bDate, aDate)
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+}
+
+func diversifyVacanciesByCompany(items []models.Vacancy, maxPerRound int) []models.Vacancy {
+	if len(items) <= maxPerRound || maxPerRound <= 0 {
+		return items
+	}
+
+	queues := make(map[string][]models.Vacancy)
+	order := make([]string, 0)
+	for _, item := range items {
+		key := strings.ToLower(strings.TrimSpace(item.Company))
+		if _, exists := queues[key]; !exists {
+			order = append(order, key)
+		}
+		queues[key] = append(queues[key], item)
+	}
+
+	out := make([]models.Vacancy, 0, len(items))
+	for len(out) < len(items) {
+		for _, key := range order {
+			q := queues[key]
+			if len(q) == 0 {
+				continue
+			}
+			take := min(maxPerRound, len(q))
+			out = append(out, q[:take]...)
+			queues[key] = q[take:]
+		}
+	}
+	return out
 }
