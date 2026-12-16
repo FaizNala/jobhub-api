@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.laravel.com/db"
@@ -29,10 +30,13 @@ func TestVacanciesCanBeListedWithFiltersAndShown(t *testing.T) {
 		v.WorkplaceType = models.WorkplaceRemote
 	})
 
-	client.GetJSON("/api/v1/vacancies?category=tech").
+	res := client.GetJSON("/api/v1/vacancies?category=tech").
 		AssertOK().
 		AssertJSONCount("data", 1).
 		AssertJSONPath("data.0.id", int(uber.ID))
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(strings.ToLower(ct), "charset=utf-8") {
+		t.Fatalf("expected UTF-8 charset on vacancies Content-Type, got %q", ct)
+	}
 
 	client.GetJSON("/api/v1/vacancies?category=remote").
 		AssertOK().

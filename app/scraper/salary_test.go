@@ -42,6 +42,16 @@ func TestMultiCurrencySalaryParsingAndConversion(t *testing.T) {
 		t.Fatalf("expected Competitive nil salary fallback, got %+v", fallback)
 	}
 
+	perksBlurb := ParseSalary("Corporate perks, wellness & growth opportunities.", "")
+	if perksBlurb.Display != "Competitive" || perksBlurb.Min != nil || perksBlurb.Currency != nil {
+		t.Fatalf("expected perks blurb to fall back to Competitive, got %+v", perksBlurb)
+	}
+
+	explicitNumeric := ParseSalary("Rp 10jt + Bonus", "")
+	if explicitNumeric.Display != "Rp 10jt + Bonus" && explicitNumeric.Min == nil {
+		t.Fatalf("expected explicit numeric salary to be preserved, got %+v", explicitNumeric)
+	}
+
 	// Cross-currency comparison: $60k/yr ($5000/mo) > Rp 16jt/mo (~$1000/mo)
 	usdMonthly := EstimateMonthlyUSD(60_000, "USD", "yearly")
 	idrMonthly := EstimateMonthlyUSD(16_000_000, "IDR", "monthly")
