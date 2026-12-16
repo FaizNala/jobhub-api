@@ -471,7 +471,7 @@ func NormalizeVacancy(in NormalizedVacancy) (NormalizedVacancy, bool) {
 	parsedSalary := ParsedSalary{}
 	if in.SalaryCurrency != nil && strings.TrimSpace(*in.SalaryCurrency) != "" && (in.SalaryMin != nil || in.SalaryMax != nil) {
 		parsedSalary = NewStructuredSalary(in.SalaryMin, in.SalaryMax, *in.SalaryCurrency, derefStr(in.SalaryPeriod))
-		if strings.TrimSpace(in.Salary) != "" && !isGenericSalaryLabel(in.Salary) {
+		if strings.TrimSpace(in.Salary) != "" && !isGenericSalaryLabel(in.Salary) && containsDigit(in.Salary) {
 			parsedSalary.Display = limitRunes(in.Salary, 80)
 		}
 	} else {

@@ -27,8 +27,8 @@ func ParseSalary(explicit, description string) ParsedSalary {
 		if parsed, ok := parseSalaryFragment(trimmed); ok {
 			return parsed
 		}
-		// Keep explicit non-generic text display if caller passed something meaningful (like "Rp 10jt + Bonus").
-		if !isGenericSalaryLabel(trimmed) {
+		// Non-numeric perks blurbs ("Corporate perks...") should not masquerade as salary.
+		if !isGenericSalaryLabel(trimmed) && containsDigit(trimmed) {
 			return ParsedSalary{Display: limitRunes(trimmed, 80)}
 		}
 	}
@@ -383,6 +383,15 @@ func isGenericSalaryLabel(raw string) bool {
 	default:
 		return false
 	}
+}
+
+func containsDigit(s string) bool {
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func limitRunes(raw string, maxRunes int) string {
