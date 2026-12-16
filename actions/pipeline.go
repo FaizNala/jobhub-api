@@ -47,9 +47,11 @@ func UpsertPipelineItem(ctx context.Context, user *models.User, vacancyID int64,
 
 	if err == nil {
 		mergedNotes := append(existing.Notes.V, cleanNotes...)
+		atsScore := computeBaselineATS(ctx, user, &vacancy)
 		values := db.Values{
-			"stage": normalizedStage,
-			"notes": db.NewJSON(mergedNotes),
+			"stage":     normalizedStage,
+			"notes":     db.NewJSON(mergedNotes),
+			"ats_score": atsScore,
 		}
 		if normalizedStage == models.StageApplied && existing.AppliedDate == nil {
 			applied := date.Now(ctx).Format("Jan 2, 2006")
@@ -58,6 +60,7 @@ func UpsertPipelineItem(ctx context.Context, user *models.User, vacancyID int64,
 		if updErr := model.Update(ctx, &existing, values); updErr != nil {
 			return nil, false, fmt.Errorf("update pipeline item: %w", updErr)
 		}
+		existing.ATSScore = &atsScore
 		existing.Vacancy = &vacancy
 		return &existing, false, nil
 	}
@@ -113,6 +116,25 @@ func AppendPipelineNote(ctx context.Context, item *models.PipelineItem, rawNote 
 	}
 
 	return loadVacancyRelation(ctx, item)
+}
+
+// RefreshPipelineScores recomputes live baseline ATS scores against the user's latest CV profile.
+func RefreshPipelineScores(ctx context.Context, user *models.User, items []models.PipelineItem) {
+	if len(items) == 0 || user == nil {
+		return
+	}
+	profile, err := GetOrBuildCandidateProfile(ctx, user)
+	if err != nil {
+		return
+	}
+	candidate := profileToSnapshot(profile)
+	for i := range items {
+		if items[i].Vacancy == nil {
+			continue
+		}
+		score := ats.ScoreMatch(candidate, vacancyToSnapshot(items[i].Vacancy)).Score
+		items[i].ATSScore = &score
+	}
 }
 
 func loadVacancyRelation(ctx context.Context, item *models.PipelineItem) error {

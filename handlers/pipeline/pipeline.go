@@ -81,6 +81,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	actions.RefreshPipelineScores(r, user, items)
 	return web.JSON(map[string]any{"data": items})
 }
 
@@ -108,7 +109,9 @@ func Show(r *web.Request) *web.Response {
 		item.Vacancy = &vacancy
 	}
 
-	return web.JSON(map[string]any{"data": item})
+	single := []models.PipelineItem{item}
+	actions.RefreshPipelineScores(r, models.CurrentUser(r), single)
+	return web.JSON(map[string]any{"data": single[0]})
 }
 
 // Store adds a vacancy to the current user's pipeline or updates an existing entry.
