@@ -3,6 +3,7 @@ package feature_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"app/app/billing"
 	"app/models"
@@ -343,6 +345,156 @@ func TestHunterUpstreamFailureRefundsHoldCompletely(t *testing.T) {
 	}
 	if reloaded.TopupBalanceMicroUSD != 50_000 || reloaded.ReservedMicroUSD != 0 {
 		t.Fatalf("expected 100%% refunded wallet (50000 avail, 0 reserved), got %+v", reloaded)
+	}
+}
+
+func TestHunterPDFUploadUpdatesCVProfileAndSearchesVacancies(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "https://openrouter.ai/api/v1",
+		"AI_API_KEY":         "test-openrouter-key",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	aiServer := httpclienttest.New(client).Respond(
+		"openrouter.ai/api/v1/chat/completions",
+		httpclienttest.NewSequence(
+			httpclienttest.JSON(map[string]any{
+				"model": "deepseek/deepseek-v3.2",
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": "",
+							"tool_calls": []map[string]any{
+								{
+									"id":   "call_cv_1",
+									"type": "function",
+									"function": map[string]any{
+										"name":      "update_cv_profile",
+										"arguments": `{"mode":"merge","full_name":"Raka Pratama","headline":"Senior Go Engineer","summary":"Built scalable payment rails.","location":"Jakarta, Indonesia","hard_skills":["Go","PostgreSQL"],"soft_skills":["Mentoring"],"experiences":[{"company":"KirimPay","role":"Senior Go Engineer","period":"2023 - Present","highlights":["Reduced p95 latency by 35%"]}]}`,
+									},
+								},
+								{
+									"id":   "call_search_1",
+									"type": "function",
+									"function": map[string]any{
+										"name":      "search_vacancies",
+										"arguments": `{"keywords":["Go"],"workplace_type":"Remote","category":"tech","location":"Indonesia"}`,
+									},
+								},
+							},
+						},
+					},
+				},
+				"usage": map[string]any{
+					"prompt_tokens":     620,
+					"completion_tokens": 180,
+					"cost":              0.0006,
+				},
+			}),
+			openRouterSSEChunksResponse([]string{"Updated your CV Studio profile and found 1 matching Go role at NusantaraPay."}, 0.0002),
+		),
+	)
+
+	vacancy := models.Vacancy{
+		Title:          "Senior Go Engineer",
+		Company:        "NusantaraPay",
+		CompanyInitial: "N",
+		Location:       "Jakarta, Indonesia",
+		WorkplaceType:  models.WorkplaceRemote,
+		EmploymentType: models.EmploymentFullTime,
+		Salary:         "Rp 28jt - 40jt",
+		Category:       "tech",
+		Tags:           db.NewJSON([]string{"Go", "PostgreSQL"}),
+		CardVariant:    "dark",
+		Requirements:   db.NewJSON([]string{"Go"}),
+		SourceProvider: "manual",
+		IsActive:       true,
+	}
+	if err := model.Create(client.Context(), &vacancy); err != nil {
+		t.Fatalf("create vacancy: %v", err)
+	}
+
+	userID, token, wallet := seedFundedUser(t, client, "hunter-pdf@example.com", 50_000)
+
+	// Seed existing preferences & prior experience that merge mode must preserve.
+	client.WithToken(token).PutJSON("/api/v1/cv/profile", map[string]any{
+		"preferences": map[string]any{
+			"target_roles":     []string{"Staff Go Engineer"},
+			"min_compensation": "Rp 30jt+ / mo",
+			"salary_currency":  "IDR",
+			"work_models":      []string{"Remote"},
+			"target_locations": []string{"Indonesia"},
+		},
+		"experiences": []map[string]any{
+			{
+				"id":         "existing-exp-1",
+				"company":    "PrevCorp",
+				"role":       "Software Engineer",
+				"period":     "2020 - 2023",
+				"highlights": []string{"Built REST APIs"},
+			},
+		},
+	}).AssertOK()
+
+	session := client.WithToken(token).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+
+	// Reject non-PDF attachment cleanly.
+	client.WithToken(token).Upload(
+		"/api/v1/hunter/sessions/"+itoa64(session.ID)+"/stream",
+		url.Values{"prompt": {"Import this CV"}},
+		webtest.File{
+			Field:   "file",
+			Name:    "avatar.png",
+			Content: webtest.FakeImage("file", "avatar.png", 32, 32).Content,
+		},
+	).AssertInvalid("file")
+
+	validPDF := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")
+	client.WithToken(token).Upload(
+		"/api/v1/hunter/sessions/"+itoa64(session.ID)+"/stream",
+		url.Values{
+			"prompt":          {"Simpan CV ini ke CV Studio dan carikan loker Go"},
+			"idempotency_key": {"pdf-hunt-1"},
+		},
+		webtest.File{
+			Field:   "file",
+			Name:    "raka-cv.pdf",
+			Content: validPDF,
+		},
+	).AssertOK().
+		AssertSee("cv_updated").
+		AssertSee("+1 Experiences").
+		AssertSee("event: jobs").
+		AssertSee("NusantaraPay").
+		AssertSee("event: done")
+
+	aiServer.AssertSentCount(2)
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		body := string(req.Body)
+		return strings.Contains(body, `"file-parser"`) &&
+			strings.Contains(body, `"pdf-text"`) &&
+			strings.Contains(body, "data:application/pdf;base64,")
+	})
+
+	profile, pErr := model.Query[models.CandidateProfile]().WhereEq("user_id", userID).First(client.Context())
+	if pErr != nil {
+		t.Fatalf("reload candidate profile: %v", pErr)
+	}
+	if profile.Headline != "Senior Go Engineer" || len(profile.Experiences.V) != 2 {
+		t.Fatalf("expected merged headline and 2 experiences, got headline=%q exps=%d", profile.Headline, len(profile.Experiences.V))
+	}
+	if profile.Preferences == nil || profile.Preferences.V.SalaryCurrency != "IDR" {
+		t.Fatalf("expected existing job preferences preserved, got %+v", profile.Preferences)
+	}
+
+	reloadedWallet, wErr := model.Find[models.CreditWallet](client.Context(), wallet.ID)
+	if wErr != nil || reloadedWallet.TopupBalanceMicroUSD >= 50_000 || reloadedWallet.ReservedMicroUSD != 0 {
+		t.Fatalf("expected settled credits with 0 reserved balance, got %+v (err=%v)", reloadedWallet, wErr)
 	}
 }
 

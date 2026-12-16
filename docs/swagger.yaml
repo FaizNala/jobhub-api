@@ -452,6 +452,8 @@ definitions:
     type: object
   hunter.PromptInput:
     properties:
+      file:
+        $ref: '#/definitions/web.Upload'
       idempotency_key:
         type: string
       prompt:
@@ -710,6 +712,9 @@ definitions:
         type: string
       label:
         type: string
+      meta:
+        additionalProperties: {}
+        type: object
       status:
         type: string
       timestamp:
@@ -1377,6 +1382,19 @@ definitions:
       value:
         type: string
     type: object
+  web.Upload:
+    properties:
+      name:
+        description: |-
+          Name is the base filename supplied by the client, stripped of any
+          directory path. Treat Name as untrusted input and never use it directly
+          as a filesystem path.
+        type: string
+      size:
+        description: Size is the uploaded file's size in bytes.
+        format: int64
+        type: integer
+    type: object
 info:
   contact: {}
   description: API backend for JobHub.
@@ -1864,6 +1882,7 @@ paths:
     post:
       consumes:
       - application/json
+      - multipart/form-data
       parameters:
       - description: Hunter prompt payload
         in: body
@@ -2037,6 +2056,7 @@ paths:
     post:
       consumes:
       - application/json
+      - multipart/form-data
       parameters:
       - description: Session ID
         in: path
