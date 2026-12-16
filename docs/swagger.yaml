@@ -58,6 +58,46 @@ definitions:
       wallet:
         $ref: '#/definitions/actions.WalletView'
     type: object
+  actions.HydrationCandidate:
+    properties:
+      company:
+        type: string
+      external_id:
+        type: string
+      id:
+        type: integer
+      raw_url:
+        type: string
+      source_provider:
+        type: string
+      title:
+        type: string
+    type: object
+  actions.HydrationFailure:
+    properties:
+      id:
+        type: integer
+      permanent:
+        type: boolean
+    type: object
+  actions.HydrationResult:
+    properties:
+      failed_recorded:
+        type: integer
+      hydrated:
+        type: integer
+    type: object
+  actions.HydrationUpdate:
+    properties:
+      description:
+        type: string
+      id:
+        type: integer
+      requirements:
+        items:
+          type: string
+        type: array
+    type: object
   actions.SubscriptionView:
     properties:
       current_period_end:
@@ -1088,6 +1128,17 @@ definitions:
         example: 0.1.1
         type: string
     type: object
+  vacancies.HydrationUpdatesInput:
+    properties:
+      failures:
+        items:
+          $ref: '#/definitions/actions.HydrationFailure'
+        type: array
+      updates:
+        items:
+          $ref: '#/definitions/actions.HydrationUpdate'
+        type: array
+    type: object
   vacancies.InterviewStageInput:
     properties:
       color_variant:
@@ -1113,11 +1164,23 @@ definitions:
       data:
         $ref: '#/definitions/models.ScrapeTarget'
     type: object
+  vacancies.ScraperHydrateResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.HydrationResult'
+    type: object
   vacancies.ScraperTargetsResponse:
     properties:
       data:
         items:
           $ref: '#/definitions/models.ScrapeTarget'
+        type: array
+    type: object
+  vacancies.ScraperUnhydratedResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/actions.HydrationCandidate'
         type: array
     type: object
   vacancies.ScraperWebhookInput:
@@ -2022,6 +2085,45 @@ paths:
       summary: Stream Hunter AI discovery via SSE
       tags:
       - Hunter Agent
+  /v1/internal/scraper/hydrate:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Unix epoch seconds timestamp
+        in: header
+        name: X-JobHub-Timestamp
+        required: true
+        type: string
+      - description: HMAC-SHA256 digest (sha256=...)
+        in: header
+        name: X-JobHub-Signature
+        required: true
+        type: string
+      - description: Hydration updates and failure classifications
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/vacancies.HydrationUpdatesInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/vacancies.ScraperHydrateResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      summary: Persist hydrated descriptions or failures from scraper worker
+      tags:
+      - Jobs
   /v1/internal/scraper/targets:
     get:
       parameters:
@@ -2098,6 +2200,37 @@ paths:
           schema:
             $ref: '#/definitions/system.ValidationErrorResponse'
       summary: Acknowledge scrape target execution
+      tags:
+      - Jobs
+  /v1/internal/scraper/unhydrated:
+    get:
+      parameters:
+      - description: Unix epoch seconds timestamp
+        in: header
+        name: X-JobHub-Timestamp
+        required: true
+        type: string
+      - description: HMAC-SHA256 digest over request URI (sha256=...)
+        in: header
+        name: X-JobHub-Signature
+        required: true
+        type: string
+      - description: Max candidates (1-200)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/vacancies.ScraperUnhydratedResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      summary: List unhydrated vacancies for external scraper worker
       tags:
       - Jobs
   /v1/internal/scraper/webhook:

@@ -3,12 +3,14 @@ package models
 import "time"
 
 const (
-	ScraperProviderGreenhouse = "greenhouse"
-	ScraperProviderLever      = "lever"
-	ScraperProviderAshby      = "ashby"
-	ScraperProviderRemotive   = "remotive"
-	ScraperProviderHimalayas  = "himalayas"
-	ScraperProviderGoogleJobs = "google_jobs"
+	ScraperProviderGreenhouse      = "greenhouse"
+	ScraperProviderLever           = "lever"
+	ScraperProviderAshby           = "ashby"
+	ScraperProviderWorkable        = "workable"
+	ScraperProviderSmartRecruiters = "smartrecruiters"
+	ScraperProviderRemotive        = "remotive"
+	ScraperProviderHimalayas       = "himalayas"
+	ScraperProviderGoogleJobs      = "google_jobs"
 )
 
 type VacancySource struct {

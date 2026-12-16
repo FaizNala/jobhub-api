@@ -33,51 +33,6 @@ func createScrapeTargetsTable(ctx context.Context) error {
 	}
 
 	now := time.Now().UTC()
-	sources := []db.Values{
-		{
-			"provider":         "greenhouse",
-			"board_slug":       "xendit",
-			"company_name":     "Xendit",
-			"default_category": "tech",
-			"is_active":        false,
-			"created_at":       now,
-			"updated_at":       now,
-		},
-		{
-			"provider":         "remotive",
-			"board_slug":       "all",
-			"company_name":     "Remotive",
-			"default_category": "general",
-			"is_active":        false,
-			"created_at":       now,
-			"updated_at":       now,
-		},
-		{
-			"provider":         "himalayas",
-			"board_slug":       "all",
-			"company_name":     "Himalayas",
-			"default_category": "general",
-			"is_active":        false,
-			"created_at":       now,
-			"updated_at":       now,
-		},
-	}
-
-	for _, row := range sources {
-		exists, err := db.Table("vacancy_sources").
-			WhereEq("provider", row["provider"]).
-			WhereEq("board_slug", row["board_slug"]).
-			Exists(ctx)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			if err := db.Table("vacancy_sources").Insert(ctx, row); err != nil {
-				return err
-			}
-		}
-	}
-
 	baselines := []db.Values{
 		{
 			"query":             "software engineer",

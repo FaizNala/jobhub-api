@@ -16,6 +16,11 @@ import (
 	"app/services"
 )
 
+type HydrationUpdatesInput struct {
+	Updates  []actions.HydrationUpdate  `json:"updates"`
+	Failures []actions.HydrationFailure `json:"failures"`
+}
+
 type ScraperWebhookInput struct {
 	Vacancies []scraper.NormalizedVacancy `json:"vacancies"`
 }
@@ -33,6 +38,14 @@ type ScraperTargetsResponse struct {
 type ScrapeTargetAckInput struct {
 	Error    string `json:"error"`
 	Upserted int    `json:"upserted"`
+}
+
+type ScraperUnhydratedResponse struct {
+	Data []actions.HydrationCandidate `json:"data"`
+}
+
+type ScraperHydrateResponse struct {
+	Data actions.HydrationResult `json:"data"`
 }
 
 type ScrapeTargetAckResponse struct {
@@ -174,6 +187,98 @@ func IngestWebhook(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{
 		"data": map[string]any{
 			"upserted": count,
+		},
+	})
+}
+
+// ListUnhydratedVacancies returns active vacancies missing descriptions so worker scripts can hydrate details.
+//
+//	@Summary	List unhydrated vacancies for external scraper worker
+//	@Tags		Jobs
+//	@Produce	json
+//	@Param		X-JobHub-Timestamp	header		string	true	"Unix epoch seconds timestamp"
+//	@Param		X-JobHub-Signature	header		string	true	"HMAC-SHA256 digest over request URI (sha256=...)"
+//	@Param		limit				query		int		false	"Max candidates (1-200)"
+//	@Success	200					{object}	ScraperUnhydratedResponse
+//	@Failure	401					{object}	system.ErrorResponse
+//	@Router		/v1/internal/scraper/unhydrated [get]
+func ListUnhydratedVacancies(r *web.Request) *web.Response {
+	cfg := services.From(r).Scraper
+	ts := r.Header.Get("X-JobHub-Timestamp")
+	sig := r.Header.Get("X-JobHub-Signature")
+
+	if !scraper.VerifyWebhook(cfg.WebhookSecret, ts, sig, []byte(r.URL.RequestURI()), date.Now(r).UTC()) {
+		return web.JSON(map[string]any{"message": "Invalid or expired scraper signature."}).
+			WithStatus(http.StatusUnauthorized)
+	}
+
+	limit := 60
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		if parsedLimit, err := strconv.Atoi(rawLimit); err == nil && parsedLimit > 0 {
+			limit = min(parsedLimit, 200)
+		}
+	}
+
+	items, err := actions.ListUnhydratedVacancies(r, limit)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"data": items})
+}
+
+// HydrateVacancies verifies HMAC signature and persists detail descriptions and requirements.
+//
+//	@Summary	Persist hydrated descriptions or failures from scraper worker
+//	@Tags		Jobs
+//	@Accept		json
+//	@Produce	json
+//	@Param		X-JobHub-Timestamp	header		string					true	"Unix epoch seconds timestamp"
+//	@Param		X-JobHub-Signature	header		string					true	"HMAC-SHA256 digest (sha256=...)"
+//	@Param		payload				body		HydrationUpdatesInput	true	"Hydration updates and failure classifications"
+//	@Success	200					{object}	ScraperHydrateResponse
+//	@Failure	401					{object}	system.ErrorResponse
+//	@Failure	422					{object}	system.ValidationErrorResponse
+//	@Router		/v1/internal/scraper/hydrate [post]
+func HydrateVacancies(r *web.Request) *web.Response {
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	cfg := services.From(r).Scraper
+	ts := r.Header.Get("X-JobHub-Timestamp")
+	sig := r.Header.Get("X-JobHub-Signature")
+
+	if !scraper.VerifyWebhook(cfg.WebhookSecret, ts, sig, rawBody, date.Now(r).UTC()) {
+		return web.JSON(map[string]any{"message": "Invalid or expired webhook signature."}).
+			WithStatus(http.StatusUnauthorized)
+	}
+
+	var parsed HydrationUpdatesInput
+	if err := json.Unmarshal(rawBody, &parsed); err != nil {
+		return web.Invalid("payload", "Malformed JSON hydration payload.")
+	}
+	totalItems := len(parsed.Updates) + len(parsed.Failures)
+	if totalItems == 0 {
+		return web.Invalid("updates", "At least one hydration update or failure is required.")
+	}
+	maxBatch := cfg.MaxBatchSize
+	if maxBatch <= 0 {
+		maxBatch = 100
+	}
+	if totalItems > maxBatch {
+		return web.Invalid("updates", "Batch size exceeds maximum allowed limit.")
+	}
+
+	result, err := actions.ApplyVacancyHydrations(r, parsed.Updates, parsed.Failures)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{
+		"data": map[string]any{
+			"hydrated":        result.Hydrated,
+			"failed_recorded": result.FailedRecorded,
 		},
 	})
 }

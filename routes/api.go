@@ -5,6 +5,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
+	"go.laravel.com/web"
 
 	"app/app/billing"
 	authhandler "app/handlers/auth"
@@ -37,9 +38,21 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Post("/webhook/{provider}", billinghandler.Webhook).Name("billing.webhook.store")
 	})
 
+	scraperWebhookLimits := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		limits := r.Limits()
+		limits.Fields = 10000
+		r.SetLimits(limits)
+		return next(r)
+	})
 	v1.Get("/internal/scraper/targets", vacancies.ListScrapeTargets).Name("internal.scraper.targets")
 	v1.Post("/internal/scraper/targets/{target}/ack", vacancies.AckScrapeTarget).Name("internal.scraper.targets.ack")
-	v1.Post("/internal/scraper/webhook", vacancies.IngestWebhook).Name("internal.scraper.webhook")
+	v1.Post("/internal/scraper/webhook", vacancies.IngestWebhook).
+		Middleware(scraperWebhookLimits).
+		Name("internal.scraper.webhook")
+	v1.Get("/internal/scraper/unhydrated", vacancies.ListUnhydratedVacancies).Name("internal.scraper.unhydrated")
+	v1.Post("/internal/scraper/hydrate", vacancies.HydrateVacancies).
+		Middleware(scraperWebhookLimits).
+		Name("internal.scraper.hydrate")
 
 	protected := v1.Middleware(auth.Via(authhandler.ResolveTokenUser), middleware.ThrottlePerMinute(60))
 	protected.Prefix("/auth").Group(func(route *routing.Router) {

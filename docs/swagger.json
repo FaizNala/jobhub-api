@@ -1130,6 +1130,65 @@
                 ]
             }
         },
+        "/v1/internal/scraper/hydrate": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "Persist hydrated descriptions or failures from scraper worker",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Unix epoch seconds timestamp",
+                        "name": "X-JobHub-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "HMAC-SHA256 digest (sha256=...)",
+                        "name": "X-JobHub-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Hydration updates and failure classifications",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.HydrationUpdatesInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.ScraperHydrateResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/internal/scraper/targets": {
             "get": {
                 "produces": [
@@ -1243,6 +1302,53 @@
                         "description": "Unprocessable Entity",
                         "schema": {
                             "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/internal/scraper/unhydrated": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Jobs"
+                ],
+                "summary": "List unhydrated vacancies for external scraper worker",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Unix epoch seconds timestamp",
+                        "name": "X-JobHub-Timestamp",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "HMAC-SHA256 digest over request URI (sha256=...)",
+                        "name": "X-JobHub-Signature",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max candidates (1-200)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.ScraperUnhydratedResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
                         }
                     }
                 }
@@ -1965,6 +2071,68 @@
                 },
                 "wallet": {
                     "$ref": "#/definitions/actions.WalletView"
+                }
+            }
+        },
+        "actions.HydrationCandidate": {
+            "type": "object",
+            "properties": {
+                "company": {
+                    "type": "string"
+                },
+                "external_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "raw_url": {
+                    "type": "string"
+                },
+                "source_provider": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "actions.HydrationFailure": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "permanent": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "actions.HydrationResult": {
+            "type": "object",
+            "properties": {
+                "failed_recorded": {
+                    "type": "integer"
+                },
+                "hydrated": {
+                    "type": "integer"
+                }
+            }
+        },
+        "actions.HydrationUpdate": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "requirements": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -3550,6 +3718,23 @@
                 }
             }
         },
+        "vacancies.HydrationUpdatesInput": {
+            "type": "object",
+            "properties": {
+                "failures": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/actions.HydrationFailure"
+                    }
+                },
+                "updates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/actions.HydrationUpdate"
+                    }
+                }
+            }
+        },
         "vacancies.InterviewStageInput": {
             "type": "object",
             "properties": {
@@ -3589,6 +3774,14 @@
                 }
             }
         },
+        "vacancies.ScraperHydrateResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/actions.HydrationResult"
+                }
+            }
+        },
         "vacancies.ScraperTargetsResponse": {
             "type": "object",
             "properties": {
@@ -3596,6 +3789,17 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/models.ScrapeTarget"
+                    }
+                }
+            }
+        },
+        "vacancies.ScraperUnhydratedResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/actions.HydrationCandidate"
                     }
                 }
             }
