@@ -10,6 +10,7 @@ type CandidateSnapshot struct {
 	Skills              []string
 	HardSkills          []string
 	SoftSkills          []string
+	TargetRoles         []string
 	Headline            string
 	Summary             string
 	ExperienceHighlight []string
@@ -86,13 +87,33 @@ func collectTargetTerms(v VacancySnapshot) []string {
 }
 
 func buildCandidateCorpus(c CandidateSnapshot) string {
-	parts := make([]string, 0, 2+len(c.Skills)+len(c.HardSkills)+len(c.SoftSkills)+len(c.ExperienceHighlight))
+	parts := make([]string, 0, 2+len(c.Skills)+len(c.HardSkills)+len(c.SoftSkills)+len(c.TargetRoles)+len(c.ExperienceHighlight))
 	parts = append(parts, c.Headline, c.Summary)
 	parts = append(parts, c.Skills...)
 	parts = append(parts, c.HardSkills...)
 	parts = append(parts, c.SoftSkills...)
+	parts = append(parts, c.TargetRoles...)
 	parts = append(parts, c.ExperienceHighlight...)
 	return strings.ToLower(strings.Join(parts, " | "))
+}
+
+var atsStopWords = map[string]struct{}{
+	"the": {}, "and": {}, "for": {}, "with": {}, "years": {}, "year": {},
+	"experience": {}, "using": {}, "strong": {}, "good": {}, "ability": {},
+	"skills": {}, "skill": {}, "dan": {}, "yang": {}, "dengan": {}, "untuk": {},
+	"pengalaman": {}, "minimal": {}, "tahun": {}, "senior": {}, "junior": {},
+	"mid": {}, "level": {}, "lead": {}, "staff": {}, "in": {}, "of": {}, "to": {},
+}
+
+func tokenizeWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', ',', '.', ';', ':', '/', '|', '(', ')', '[', ']', '&', '-':
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 func matchesCandidate(term, corpus string, c CandidateSnapshot) bool {
@@ -102,11 +123,30 @@ func matchesCandidate(term, corpus string, c CandidateSnapshot) bool {
 	}
 
 	// Compare individual skills bi-directionally for partial matches like "React Native" vs "React Native & Expo".
-	for _, list := range [][]string{c.Skills, c.HardSkills, c.SoftSkills} {
+	for _, list := range [][]string{c.Skills, c.HardSkills, c.SoftSkills, c.TargetRoles} {
 		for _, skill := range list {
 			s := strings.ToLower(strings.TrimSpace(skill))
 			if s != "" && (strings.Contains(s, lower) || strings.Contains(lower, s)) {
 				return true
+			}
+		}
+	}
+
+	termWords := tokenizeWords(lower)
+	if len(termWords) >= 3 {
+		for _, list := range [][]string{c.Skills, c.HardSkills, c.SoftSkills, c.TargetRoles} {
+			for _, entry := range list {
+				for _, tok := range tokenizeWords(entry) {
+					if len([]rune(tok)) < 2 {
+						continue
+					}
+					if _, stop := atsStopWords[tok]; stop {
+						continue
+					}
+					if slices.Contains(termWords, tok) {
+						return true
+					}
+				}
 			}
 		}
 	}

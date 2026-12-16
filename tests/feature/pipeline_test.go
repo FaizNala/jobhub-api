@@ -75,6 +75,62 @@ func TestUsersCanManagePipelineStagesNotesAndAreIsolatedByOwnership(t *testing.T
 	client.AssertDatabaseMissing("pipeline_items", db.Values{"id": item.ID})
 }
 
+func TestPipelineRefreshesATSScoreDynamicallyAfterCVProfileUpdate(t *testing.T) {
+	client := tests.New(t)
+	vacancy := client.Create(factories.Vacancy, func(v *models.Vacancy) {
+		v.Title = "Senior Backend Go Engineer"
+		v.Tags = db.NewJSON([]string{"Go", "PostgreSQL"})
+		v.Requirements = db.NewJSON([]string{"5+ years experience building distributed Go APIs and PostgreSQL"})
+	})
+
+	token := issuePipelineToken(client, "pipe-score-refresh@example.com")
+
+	// Save vacancy immediately after registration (empty CV profile -> low baseline).
+	createdRes := client.WithToken(token).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id": vacancy.ID,
+		"stage":      models.StageShortlisted,
+	}).AssertCreated()
+
+	type listEnvelope struct {
+		Data []models.PipelineItem `json:"data"`
+	}
+	type itemEnvelope struct {
+		Data models.PipelineItem `json:"data"`
+	}
+	initialScore := createdRes.JSON[itemEnvelope]().Data.ATSScore
+	if initialScore == nil {
+		t.Fatal("expected initial ats_score present")
+	}
+
+	// Update candidate profile with matching skills, headline, summary, and target role.
+	client.WithToken(token).PutJSON("/api/v1/cv/profile", map[string]any{
+		"headline":    "Senior Go Engineer",
+		"summary":     "Over 6 years designing distributed Go services, PostgreSQL transaction engines, and cloud observability.",
+		"hard_skills": []string{"Go", "PostgreSQL"},
+		"preferences": map[string]any{
+			"target_roles": []string{"Backend Go Engineer"},
+		},
+		"experiences": []map[string]any{
+			{
+				"id":         "exp-1",
+				"company":    "PayNow",
+				"role":       "Go Engineer",
+				"period":     "2022 - Present",
+				"highlights": []string{"Cut checkout p95 latency by 35%"},
+			},
+		},
+	}).AssertOK()
+
+	listRes := client.WithToken(token).GetJSON("/api/v1/pipeline").AssertOK()
+	items := listRes.JSON[listEnvelope]().Data
+	if len(items) != 1 || items[0].ATSScore == nil {
+		t.Fatalf("expected 1 pipeline item with refreshed ats_score, got %+v", items)
+	}
+	if *items[0].ATSScore <= *initialScore || *items[0].ATSScore < 90 {
+		t.Fatalf("expected live ats_score to increase cleanly above initial %d, got %d", *initialScore, *items[0].ATSScore)
+	}
+}
+
 func issuePipelineToken(client *laraveltest.Client, email string) string {
 	res := client.PostJSON("/api/v1/auth/register", map[string]any{
 		"email":    email,

@@ -32,3 +32,27 @@ func TestScoreMatchComputesKeywordsAndBoundedScore(t *testing.T) {
 		t.Fatal("expected at least one actionable suggestion")
 	}
 }
+
+func TestScoreMatchHandlesMultiWordRequirementsAndTargetRoles(t *testing.T) {
+	result := ScoreMatch(
+		CandidateSnapshot{
+			HardSkills:  []string{"Product Strategy", "SQL"},
+			TargetRoles: []string{"Product & Project Management"},
+		},
+		VacancySnapshot{
+			Title:        "Technical Product Manager",
+			Requirements: []string{"3+ years experience driving Product Strategy and roadmap"},
+			Tags:         []string{"GraphQL"},
+		},
+	)
+
+	if len(result.MatchedKeywords) != 1 || result.MatchedKeywords[0] != "3+ years experience driving Product Strategy and roadmap" {
+		t.Fatalf("expected multi-word requirement matched via token/skill, got %v", result.MatchedKeywords)
+	}
+	if len(result.MissingKeywords) != 1 || result.MissingKeywords[0] != "GraphQL" {
+		t.Fatalf("expected GraphQL to stay missing, got %v", result.MissingKeywords)
+	}
+	if result.Score <= 0 {
+		t.Fatalf("expected positive ATS score, got %d", result.Score)
+	}
+}

@@ -161,6 +161,10 @@ func profileToSnapshot(p *models.CandidateProfile) ats.CandidateSnapshot {
 	for _, exp := range p.Experiences.V {
 		highlights = append(highlights, exp.Highlights...)
 	}
+	var targetRoles []string
+	if p.Preferences != nil {
+		targetRoles = p.Preferences.V.TargetRoles
+	}
 
 	return ats.CandidateSnapshot{
 		Headline:            p.Headline,
@@ -168,6 +172,7 @@ func profileToSnapshot(p *models.CandidateProfile) ats.CandidateSnapshot {
 		Skills:              p.Skills.V,
 		HardSkills:          p.HardSkills.V,
 		SoftSkills:          p.SoftSkills.V,
+		TargetRoles:         targetRoles,
 		ExperienceHighlight: highlights,
 	}
 }
