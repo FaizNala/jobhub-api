@@ -498,6 +498,218 @@ func TestHunterPDFUploadUpdatesCVProfileAndSearchesVacancies(t *testing.T) {
 	}
 }
 
+func TestHunterEcosystemMultiStepTrackerUpdatePreferencesAndIDORGuard(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "https://openrouter.ai/api/v1",
+		"AI_API_KEY":         "test-openrouter-key",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	vacancy := models.Vacancy{
+		Title:          "Backend Go Engineer",
+		Company:        "Xendit",
+		CompanyInitial: "X",
+		Location:       "Jakarta, Indonesia",
+		WorkplaceType:  models.WorkplaceHybrid,
+		EmploymentType: models.EmploymentFullTime,
+		Salary:         "Rp 25jt - 35jt",
+		Category:       "tech",
+		Tags:           db.NewJSON([]string{"Go", "PostgreSQL"}),
+		CardVariant:    "dark",
+		Requirements:   db.NewJSON([]string{"Go", "PostgreSQL"}),
+		SourceProvider: "manual",
+		IsActive:       true,
+	}
+	if err := model.Create(client.Context(), &vacancy); err != nil {
+		t.Fatalf("create vacancy: %v", err)
+	}
+
+	userID, token, wallet := seedFundedUser(t, client, "hunter-eco@example.com", 60_000)
+	otherID, otherToken := registerBillingTestUser(client, "hunter-victim@example.com")
+
+	// Track vacancy for both users; victim's ID must stay isolated from userID.
+	ownerPipe := client.WithToken(token).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id": vacancy.ID,
+		"stage":      models.StageApplied,
+	}).AssertCreated().JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+
+	victimPipe := client.WithToken(otherToken).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id": vacancy.ID,
+		"stage":      models.StageShortlisted,
+	}).AssertCreated().JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+	_ = otherID
+
+	aiServer := httpclienttest.New(client).Respond(
+		"openrouter.ai/api/v1/chat/completions",
+		httpclienttest.NewSequence(
+			// Turn 1: Read tracker & full CV profile.
+			httpclienttest.JSON(map[string]any{
+				"model": "deepseek/deepseek-v3.2",
+				"choices": []map[string]any{{
+					"message": map[string]any{
+						"content": "",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "call_read_tracker",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "list_tracked_jobs",
+									"arguments": `{"query":"Xendit"}`,
+								},
+							},
+							{
+								"id":   "call_read_cv",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "get_cv_profile",
+									"arguments": `{}`,
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": 50, "cost": 0.0002},
+			}),
+			// Turn 2: Mutate owned tracker item, attempt IDOR on victim's item, and update preferences.
+			httpclienttest.JSON(map[string]any{
+				"model": "deepseek/deepseek-v3.2",
+				"choices": []map[string]any{{
+					"message": map[string]any{
+						"content": "",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "call_upd_owner",
+								"type": "function",
+								"function": map[string]any{
+									"name": "update_tracker_item",
+									"arguments": strings.ReplaceAll(
+										`{"pipeline_item_id":__OWNER_ID__,"stage":"interviewing","note":"Interview scheduled Thu 10:00","email_draft":{"to":"talent@xendit.co","subject":"Confirming Interview - Backend Go Engineer","body":"Hi Xendit team, looking forward to Thursday at 10:00."}}`,
+										"__OWNER_ID__",
+										itoa64(ownerPipe.ID),
+									),
+								},
+							},
+							{
+								"id":   "call_upd_victim",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "update_tracker_item",
+									"arguments": `{"pipeline_item_id":` + itoa64(victimPipe.ID) + `,"stage":"rejected"}`,
+								},
+							},
+							{
+								"id":   "call_upd_prefs",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "update_cv_profile",
+									"arguments": `{"mode":"merge","preferences":{"target_roles":["Backend Go Engineer"],"work_models":["Remote","Hybrid"],"min_compensation":"Rp 28jt / mo"}}`,
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 450, "completion_tokens": 90, "cost": 0.0003},
+			}),
+			// Turn 3: Stream synthesis.
+			openRouterSSEChunksResponse([]string{"Moved Xendit to Interviewing, saved your email draft, and updated your compensation preference."}, 0.0002),
+		),
+	)
+
+	session := client.WithToken(token).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+
+	// Pass victimPipe.ID as pipeline_item_id; must NOT inject victim's context.
+	client.WithToken(token).PostJSON("/api/v1/hunter/sessions/"+itoa64(session.ID)+"/stream", map[string]any{
+		"prompt":           "Update Xendit ke Interviewing, buatkan draft email konfirmasi, dan set target gaji ke 28jt",
+		"idempotency_key":  "eco-loop-1",
+		"pipeline_item_id": victimPipe.ID,
+	}).AssertOK().
+		AssertSee("pipeline_updated").
+		AssertSee("talent@xendit.co").
+		AssertSee(`"mutated":["cv","pipeline"]`).
+		AssertSee("event: done")
+
+	aiServer.AssertSentCount(3)
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		// Victim's pipeline item context must never be injected into request body.
+		return !strings.Contains(string(req.Body), "pipeline_item_id: "+itoa64(victimPipe.ID))
+	})
+
+	updatedOwner, err := model.Find[models.PipelineItem](client.Context(), ownerPipe.ID)
+	if err != nil || updatedOwner.Stage != models.StageInterviewing || updatedOwner.EmailDraft == nil || updatedOwner.EmailDraft.V.To != "talent@xendit.co" {
+		t.Fatalf("expected owner pipeline stage and email draft updated, got %+v (err=%v)", updatedOwner, err)
+	}
+	untouchedVictim, err := model.Find[models.PipelineItem](client.Context(), victimPipe.ID)
+	if err != nil || untouchedVictim.Stage != models.StageShortlisted {
+		t.Fatalf("expected victim pipeline item untouched, got %+v (err=%v)", untouchedVictim, err)
+	}
+
+	profile, err := model.Query[models.CandidateProfile]().WhereEq("user_id", userID).First(client.Context())
+	if err != nil || profile.Preferences == nil || profile.Preferences.V.MinCompensation != "Rp 28jt / mo" {
+		t.Fatalf("expected candidate preferences updated, got %+v (err=%v)", profile.Preferences, err)
+	}
+
+	reloadedWallet, wErr := model.Find[models.CreditWallet](client.Context(), wallet.ID)
+	if wErr != nil || reloadedWallet.TopupBalanceMicroUSD >= 60_000 || reloadedWallet.ReservedMicroUSD != 0 {
+		t.Fatalf("expected settled credits across multi-turn loop, got %+v (err=%v)", reloadedWallet, wErr)
+	}
+}
+
+func TestHunterUsesEnvAIModelForNonOpenRouterGateway(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20128/v1",
+		"AI_API_KEY":         "9router-test-key",
+		"AI_MODEL":           "9r-hunter-combo",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	aiServer := httpclienttest.New(client).Respond(
+		"localhost:20128/v1/chat/completions",
+		httpclienttest.JSON(map[string]any{
+			"model": "9r-hunter-combo",
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"content": "Halo! Kirim posisi atau nama perusahaan yang ingin kamu cari atau update.",
+				},
+			}},
+			"usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 20},
+		}),
+	)
+
+	_, token, _ := seedFundedUser(t, client, "hunter-9router@example.com", 40_000)
+	session := client.WithToken(token).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+
+	client.WithToken(token).PostJSON("/api/v1/hunter/sessions/"+itoa64(session.ID)+"/stream", map[string]any{
+		"prompt":          "Halo Hunter",
+		"idempotency_key": "9r-direct-1",
+	}).AssertOK().
+		AssertSee("Halo! Kirim posisi").
+		AssertSee("9r-hunter-combo").
+		AssertSee("event: done")
+
+	aiServer.AssertSentCount(1)
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		body := string(req.Body)
+		return strings.Contains(body, `"model":"9r-hunter-combo"`) &&
+			!strings.Contains(body, `"models":[`) &&
+			!strings.Contains(body, `"stream_options"`) &&
+			!strings.Contains(body, `"file-parser"`)
+	})
+}
+
 func itoa64(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)

@@ -9,34 +9,7 @@ import (
 )
 
 func createBillingLedgerAndPaymentsTables(ctx context.Context) error {
-	if err := schema.Alter(ctx, "plans", func(table *schema.Blueprint) {
-		table.BigInteger("price_cents").Default(0)
-		table.String("currency").Default("USD")
-		table.Text("description").Nullable()
-		table.JSONB("features").Default("[]")
-	}); err != nil {
-		return err
-	}
-
 	now := time.Now().UTC()
-	if _, err := db.Table("plans").WhereEq("slug", "free").Update(ctx, db.Values{
-		"price_cents": int64(0),
-		"currency":    "USD",
-		"description": "Core job discovery, application pipeline tracker, and deterministic ATS score.",
-		"features":    db.NewJSON([]string{"Unlimited curated jobs feed", "Kanban pipeline tracker", "CV Studio & free ATS match"}),
-		"updated_at":  now,
-	}); err != nil {
-		return err
-	}
-	if _, err := db.Table("plans").WhereEq("slug", "pro").Update(ctx, db.Values{
-		"price_cents": int64(1900),
-		"currency":    "USD",
-		"description": "Full platform-managed AI credits, deep resume tailoring, and autonomous Hunter scouting.",
-		"features":    db.NewJSON([]string{"$5 monthly AI credit allowance", "64k context window", "Deep CV AI audit & Hunter copilot"}),
-		"updated_at":  now,
-	}); err != nil {
-		return err
-	}
 
 	if err := schema.Create(ctx, "credit_holds", func(table *schema.Blueprint) {
 		table.ID()

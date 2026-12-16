@@ -16,17 +16,24 @@ const (
 	StageRejected     = "rejected"
 )
 
+type PipelineEmailDraft struct {
+	To      string `json:"to,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Body    string `json:"body,omitempty"`
+}
+
 type PipelineItem struct {
-	ID                int64             `json:"id"`
-	UserID            int64             `json:"user_id"`
-	VacancyID         int64             `json:"vacancy_id"`
-	Stage             string            `json:"stage" db:",default"`
-	AppliedDate       *string           `json:"applied_date"`
-	NextInterviewDate *string           `json:"next_interview_date"`
-	Notes             db.JSON[[]string] `json:"notes"`
-	ATSScore          *int              `json:"ats_score"`
-	CreatedAt         time.Time         `json:"created_at"`
-	UpdatedAt         time.Time         `json:"updated_at"`
+	ID                int64                        `json:"id"`
+	UserID            int64                        `json:"user_id"`
+	VacancyID         int64                        `json:"vacancy_id"`
+	Stage             string                       `json:"stage" db:",default"`
+	AppliedDate       *string                      `json:"applied_date"`
+	NextInterviewDate *string                      `json:"next_interview_date"`
+	Notes             db.JSON[[]string]            `json:"notes"`
+	EmailDraft        *db.JSON[PipelineEmailDraft] `json:"email_draft,omitempty"`
+	ATSScore          *int                         `json:"ats_score"`
+	CreatedAt         time.Time                    `json:"created_at"`
+	UpdatedAt         time.Time                    `json:"updated_at"`
 
 	Vacancy *Vacancy `json:"vacancy,omitzero" model:"belongs_to"`
 }

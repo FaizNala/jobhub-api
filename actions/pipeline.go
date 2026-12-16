@@ -89,33 +89,83 @@ func UpsertPipelineItem(ctx context.Context, user *models.User, vacancyID int64,
 	return &item, true, nil
 }
 
-func TransitionPipelineStage(ctx context.Context, item *models.PipelineItem, stage string) error {
-	values := db.Values{
-		"stage": stage,
+type PipelineItemPatch struct {
+	Stage             string
+	NextInterviewDate *string
+	Note              string
+	EmailDraft        *models.PipelineEmailDraft
+}
+
+func NormalizeEmailDraft(raw *models.PipelineEmailDraft) *models.PipelineEmailDraft {
+	if raw == nil {
+		return nil
 	}
-	if stage == models.StageApplied && item.AppliedDate == nil {
-		formatted := date.Now(ctx).Format("Jan 2, 2006")
-		values["applied_date"] = formatted
+	normalized := models.PipelineEmailDraft{
+		To:      trimPipelineRunes(raw.To, 254),
+		Subject: trimPipelineRunes(raw.Subject, 200),
+		Body:    trimPipelineRunes(raw.Body, 4000),
+	}
+	if normalized.To == "" && normalized.Subject == "" && normalized.Body == "" {
+		return nil
+	}
+	return &normalized
+}
+
+func UpdatePipelineDraft(ctx context.Context, item *models.PipelineItem, draft models.PipelineEmailDraft) error {
+	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{EmailDraft: &draft})
+}
+
+func UpdatePipelineItemFields(ctx context.Context, item *models.PipelineItem, patch PipelineItemPatch) error {
+	values := db.Values{}
+
+	nextStage := strings.TrimSpace(patch.Stage)
+	if nextStage != "" {
+		if !IsValidPipelineStage(nextStage) {
+			return fmt.Errorf("invalid pipeline stage %q", nextStage)
+		}
+		values["stage"] = nextStage
+		if nextStage == models.StageApplied && item.AppliedDate == nil {
+			values["applied_date"] = date.Now(ctx).Format("Jan 2, 2006")
+		}
 	}
 
-	if err := model.Update(ctx, item, values); err != nil {
-		return fmt.Errorf("update pipeline stage: %w", err)
+	if patch.NextInterviewDate != nil {
+		trimmedDate := trimPipelineRunes(*patch.NextInterviewDate, 120)
+		if trimmedDate == "" {
+			values["next_interview_date"] = nil
+		} else {
+			values["next_interview_date"] = trimmedDate
+		}
+	}
+
+	if trimmedNote := trimPipelineRunes(patch.Note, 500); trimmedNote != "" {
+		values["notes"] = db.NewJSON(append(slices.Clone(item.Notes.V), trimmedNote))
+	}
+
+	if patch.EmailDraft != nil {
+		normalized := NormalizeEmailDraft(patch.EmailDraft)
+		if normalized == nil {
+			values["email_draft"] = nil
+		} else {
+			values["email_draft"] = db.NewJSON(*normalized)
+		}
+	}
+
+	if len(values) > 0 {
+		if err := model.Update(ctx, item, values); err != nil {
+			return fmt.Errorf("update pipeline item: %w", err)
+		}
 	}
 
 	return loadVacancyRelation(ctx, item)
 }
 
+func TransitionPipelineStage(ctx context.Context, item *models.PipelineItem, stage string) error {
+	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{Stage: stage})
+}
+
 func AppendPipelineNote(ctx context.Context, item *models.PipelineItem, rawNote string) error {
-	trimmed := strings.TrimSpace(rawNote)
-	nextNotes := append(slices.Clone(item.Notes.V), trimmed)
-
-	if err := model.Update(ctx, item, db.Values{
-		"notes": db.NewJSON(nextNotes),
-	}); err != nil {
-		return fmt.Errorf("append pipeline note: %w", err)
-	}
-
-	return loadVacancyRelation(ctx, item)
+	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{Note: rawNote})
 }
 
 // RefreshPipelineScores recomputes live baseline ATS scores against the user's latest CV profile.
@@ -162,4 +212,16 @@ func normalizeNotes(notes []string) []string {
 		}
 	}
 	return out
+}
+
+func trimPipelineRunes(s string, maxRunes int) string {
+	trimmed := strings.TrimSpace(s)
+	if maxRunes <= 0 || trimmed == "" {
+		return ""
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= maxRunes {
+		return trimmed
+	}
+	return strings.TrimSpace(string(runes[:maxRunes]))
 }

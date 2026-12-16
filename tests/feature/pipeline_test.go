@@ -57,6 +57,32 @@ func TestUsersCanManagePipelineStagesNotesAndAreIsolatedByOwnership(t *testing.T
 		"note": "Completed architecture screen",
 	}).AssertOK().AssertJSONCount("data.notes", 2)
 
+	// Save and clear email draft, and block non-owner writes.
+	client.WithToken(ownerToken).PutJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft", item.ID), map[string]any{
+		"to":      "hr@acme.co",
+		"subject": "Follow-up: Senior Go Engineer",
+		"body":    "Hi team, looking forward to next steps.",
+	}).AssertOK().
+		AssertJSONPath("data.email_draft.to", "hr@acme.co").
+		AssertJSONPath("data.email_draft.subject", "Follow-up: Senior Go Engineer")
+
+	client.WithToken(otherToken).PutJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft", item.ID), map[string]any{
+		"subject": "Hijack draft",
+	}).AssertNotFound()
+
+	client.WithToken(ownerToken).PutJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft", item.ID), map[string]any{
+		"to":      "",
+		"subject": "",
+		"body":    "",
+	}).AssertOK()
+
+	reloaded := client.WithToken(ownerToken).GetJSON(fmt.Sprintf("/api/v1/pipeline/%d", item.ID)).
+		AssertOK().
+		JSON[envelope]().Data
+	if reloaded.EmailDraft != nil {
+		t.Fatalf("expected cleared email_draft to be nil, got %+v", reloaded.EmailDraft)
+	}
+
 	client.WithToken(ownerToken).GetJSON("/api/v1/pipeline?stage=interviewing").
 		AssertOK().
 		AssertJSONCount("data", 1)

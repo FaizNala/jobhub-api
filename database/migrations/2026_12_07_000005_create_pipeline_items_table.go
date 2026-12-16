@@ -16,6 +16,7 @@ func createPipelineItemsTable(ctx context.Context) error {
 		table.String("next_interview_date").Nullable()
 		table.JSONB("notes").Default("[]")
 		table.Integer("ats_score").Nullable()
+		table.JSONB("email_draft").Nullable()
 		table.Timestamps()
 
 		table.Unique("user_id", "vacancy_id")

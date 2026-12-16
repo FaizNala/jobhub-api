@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,13 @@ type HunterExecutionOutcome struct {
 	Session      *models.HunterSession `json:"session"`
 	Subscription *SubscriptionView     `json:"subscription"`
 	Wallet       *WalletView           `json:"wallet"`
+	Mutated      []string              `json:"mutated,omitempty"`
 	Replayed     bool                  `json:"-"`
+}
+
+type HunterFocusInput struct {
+	PipelineItemID int64
+	VacancyID      int64
 }
 
 type PreparedHunterExecution struct {
@@ -36,6 +43,7 @@ type PreparedHunterExecution struct {
 	IdempotencyKey string
 	Attachment     *ai.HunterAttachment
 	Profile        *models.CandidateProfile
+	Focus          *ai.HunterFocusContext
 	History        []models.HunterMessage
 	Pricing        models.AIModelPricing
 	Hold           *models.CreditHold
@@ -161,6 +169,26 @@ func PrepareHunterExecution(
 	rawIdempotencyKey string,
 	attachment *ai.HunterAttachment,
 ) (*PreparedHunterExecution, error) {
+	return PrepareHunterExecutionWithFocus(
+		ctx,
+		user,
+		sessionID,
+		rawPrompt,
+		rawIdempotencyKey,
+		attachment,
+		HunterFocusInput{},
+	)
+}
+
+func PrepareHunterExecutionWithFocus(
+	ctx context.Context,
+	user *models.User,
+	sessionID int64,
+	rawPrompt string,
+	rawIdempotencyKey string,
+	attachment *ai.HunterAttachment,
+	focusInput HunterFocusInput,
+) (*PreparedHunterExecution, error) {
 	prompt := strings.TrimSpace(rawPrompt)
 	if prompt == "" && attachment != nil {
 		prompt = "Extract my attached CV and update my CV Studio profile"
@@ -237,6 +265,8 @@ func PrepareHunterExecution(
 		return nil, err
 	}
 
+	focus := resolveHunterFocusContext(ctx, user.ID, focusInput)
+
 	history, err := ListHunterMessages(ctx, user, session.ID)
 	if err != nil {
 		return nil, err
@@ -306,11 +336,35 @@ func PrepareHunterExecution(
 		IdempotencyKey: key,
 		Attachment:     attachment,
 		Profile:        profile,
+		Focus:          focus,
 		History:        history,
 		Pricing:        pricing,
 		Hold:           hold,
 		PlanContextMax: budget,
 	}, nil
+}
+
+func resolveHunterFocusContext(ctx context.Context, userID int64, input HunterFocusInput) *ai.HunterFocusContext {
+	if input.PipelineItemID > 0 {
+		item, err := model.Query[models.PipelineItem]().
+			WhereEq("id", input.PipelineItemID).
+			WhereEq("user_id", userID).
+			With("vacancy").
+			First(ctx)
+		if err == nil {
+			return &ai.HunterFocusContext{PipelineItem: &item}
+		}
+	}
+	if input.VacancyID > 0 {
+		v, err := model.Query[models.Vacancy]().
+			WhereEq("id", input.VacancyID).
+			WhereEq("is_active", true).
+			First(ctx)
+		if err == nil {
+			return &ai.HunterFocusContext{Vacancy: &v}
+		}
+	}
+	return nil
 }
 
 func RunHunterExecution(
@@ -351,111 +405,108 @@ func RunHunterExecution(
 		return nil
 	}
 
-	if err := pushStep("step-intent", "Analyzing request and attached files", models.HunterStepRunning, nil); err != nil {
+	if err := pushStep("step-intent", "Analyzing request and workspace context", models.HunterStepRunning, nil); err != nil {
 		refundHunterHold(ctx, prep.Hold.ID)
 		return nil, err
 	}
 
-	plan, err := ai.PlanHunterAction(ctx, aiCfg, prep.Pricing, prep.Prompt, prep.Profile, prep.Attachment)
-	if err != nil {
-		refundHunterHold(ctx, prep.Hold.ID)
-		return nil, err
-	}
-	if err := pushStep("step-intent", "Planned career scout actions", models.HunterStepCompleted, nil); err != nil {
-		refundHunterHold(ctx, prep.Hold.ID)
-		return nil, err
+	const maxToolTurns = 3
+	planMessages := ai.BuildHunterPlanMessages(prep.History, prep.Profile, prep.Prompt, prep.Focus, prep.Attachment)
+	state := &hunterExecState{
+		vacancies: []models.Vacancy{},
+		mutated:   make(map[string]bool),
 	}
 
 	var (
-		cvUpdated       bool
-		cvUpdateSummary string
+		totalUsage    ai.CompletionUsage
+		lastModelUsed string
+		directReply   string
+		intentPlanned bool
 	)
-	if plan.CVPatch != nil {
-		if err := pushStep("step-cv-update", "Updating your CV Studio profile", models.HunterStepRunning, nil); err != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, err
-		}
 
-		var (
-			appliedMode  string
-			summaryItems []string
+	for turnIdx := 0; turnIdx < maxToolTurns; turnIdx++ {
+		turn, turnErr := ai.RunHunterPlanTurn(
+			ctx,
+			aiCfg,
+			prep.Pricing,
+			planMessages,
+			turnIdx == 0 && prep.Attachment != nil,
 		)
-		savedProfile, saveErr := SaveCandidateProfile(ctx, prep.User, func(p *models.CandidateProfile) {
-			appliedMode, summaryItems = applyHunterCVPatch(p, plan.CVPatch)
-		})
-		if saveErr != nil {
+		if turnErr != nil {
 			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, saveErr
+			return nil, turnErr
 		}
-		prep.Profile = savedProfile
-		cvUpdated = true
-		cvUpdateSummary = fmt.Sprintf("Mode: %s | Changes: %s", appliedMode, strings.Join(summaryItems, ", "))
-
-		cvMeta := map[string]any{
-			"type":          "cv_updated",
-			"mode":          appliedMode,
-			"full_name":     savedProfile.FullName,
-			"headline":      savedProfile.Headline,
-			"summary_items": summaryItems,
-		}
-		if err := pushStep("step-cv-update", "Updated CV Studio profile", models.HunterStepCompleted, cvMeta); err != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, err
-		}
-	}
-
-	vacancies := []models.Vacancy{}
-	if plan.SearchIntent != nil {
-		if err := pushStep("step-search", "Scouting active job boards and listings", models.HunterStepRunning, nil); err != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, err
-		}
-
-		vacancies, err = searchHunterVacancies(ctx, *plan.SearchIntent)
-		if err != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, err
-		}
-		if len(vacancies) < 3 {
-			enqueueHunterDemand(ctx, *plan.SearchIntent)
-		}
-		if err := pushStep("step-search", fmt.Sprintf("Matched %d verified role listings", len(vacancies)), models.HunterStepCompleted, nil); err != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, err
-		}
-		if callbacks.OnJobs != nil {
-			if cbErr := callbacks.OnJobs(vacancies); cbErr != nil {
+		if !intentPlanned {
+			if err := pushStep("step-intent", "Planned career co-pilot actions", models.HunterStepCompleted, nil); err != nil {
 				refundHunterHold(ctx, prep.Hold.ID)
-				return nil, cbErr
+				return nil, err
 			}
+			intentPlanned = true
 		}
+
+		totalUsage.PromptTokens += turn.Usage.PromptTokens
+		totalUsage.CompletionTokens += turn.Usage.CompletionTokens
+		totalUsage.CachedTokens += turn.Usage.CachedTokens
+		totalUsage.CostUSD += turn.Usage.CostUSD
+		lastModelUsed = cmp.Or(turn.ModelUsed, lastModelUsed)
+
+		if len(turn.ToolCalls) == 0 {
+			if turnIdx == 0 && ai.LooksLikeLegacyIntentJSON(turn.Content) {
+				intent := ai.ParseHunterIntentArgs(turn.Content)
+				if ai.HasIntentCriteria(intent) {
+					if searchErr := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); searchErr != nil {
+						refundHunterHold(ctx, prep.Hold.ID)
+						return nil, searchErr
+					}
+					break
+				}
+			}
+			if turn.Content != "" && len(state.actionSummaries) == 0 && !state.cvUpdated && len(state.vacancies) == 0 {
+				directReply = turn.Content
+			}
+			break
+		}
+
+		toolMessages, hasReadTool, execErr := executeHunterToolCalls(ctx, prep, state, turn.ToolCalls, pushStep, callbacks)
+		if execErr != nil {
+			refundHunterHold(ctx, prep.Hold.ID)
+			return nil, execErr
+		}
+		if !hasReadTool || turnIdx+1 >= maxToolTurns {
+			break
+		}
+		planMessages = append(planMessages, turn.AssistantMessage)
+		planMessages = append(planMessages, toolMessages...)
 	}
 
+	vacancies := state.vacancies
 	var synthRes *ai.HunterSynthesisResult
-	if plan.CVPatch == nil && plan.SearchIntent == nil && strings.TrimSpace(plan.DirectReply) != "" {
+	if directReply != "" {
 		if callbacks.OnDelta != nil {
-			if cbErr := callbacks.OnDelta(plan.DirectReply); cbErr != nil {
+			if cbErr := callbacks.OnDelta(directReply); cbErr != nil {
 				refundHunterHold(ctx, prep.Hold.ID)
 				return nil, cbErr
 			}
 		}
 		synthRes = &ai.HunterSynthesisResult{
-			Content:          plan.DirectReply,
+			Content:          directReply,
 			SuggestedPrompts: ai.BuildSuggestedFollowups(vacancies, false),
-			ModelUsed:        plan.ModelUsed,
+			ModelUsed:        lastModelUsed,
 		}
 	} else {
-		if err := pushStep("step-synth", "Preparing career scout brief", models.HunterStepRunning, nil); err != nil {
+		if err := pushStep("step-synth", "Preparing career co-pilot brief", models.HunterStepRunning, nil); err != nil {
 			refundHunterHold(ctx, prep.Hold.ID)
 			return nil, err
 		}
 
-		messages, promptChars := ai.ShapeHunterMessagesWithCVUpdate(
+		messages, promptChars := ai.ShapeHunterMessagesWithActions(
 			prep.History,
 			prep.Profile,
 			prep.Prompt,
 			vacancies,
-			cvUpdateSummary,
+			state.cvUpdateSummary,
+			state.actionSummaries,
+			state.searchExecuted,
 			prep.PlanContextMax,
 		)
 		var streamErr error
@@ -472,7 +523,13 @@ func RunHunterExecution(
 			refundHunterHold(ctx, prep.Hold.ID)
 			return nil, streamErr
 		}
-		if cvUpdated && len(vacancies) == 0 {
+		if !state.searchExecuted && state.mutated["pipeline"] && len(vacancies) == 0 {
+			synthRes.SuggestedPrompts = []string{
+				"Review my tracked applications",
+				"Draft a follow-up email for my top application",
+				"Find more roles matching my CV",
+			}
+		} else if state.cvUpdated && len(vacancies) == 0 {
 			synthRes.SuggestedPrompts = ai.BuildSuggestedFollowups(vacancies, true)
 		}
 
@@ -483,19 +540,17 @@ func RunHunterExecution(
 	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
-	totalUsage := ai.CompletionUsage{
-		PromptTokens:     plan.Usage.PromptTokens + synthRes.Usage.PromptTokens,
-		CompletionTokens: plan.Usage.CompletionTokens + synthRes.Usage.CompletionTokens,
-		CachedTokens:     plan.Usage.CachedTokens + synthRes.Usage.CachedTokens,
-		CostUSD:          plan.Usage.CostUSD + synthRes.Usage.CostUSD,
-	}
+	totalUsage.PromptTokens += synthRes.Usage.PromptTokens
+	totalUsage.CompletionTokens += synthRes.Usage.CompletionTokens
+	totalUsage.CachedTokens += synthRes.Usage.CachedTokens
+	totalUsage.CostUSD += synthRes.Usage.CostUSD
 	actualMicroUSD := ai.CalculateActualCostMicroUSD(prep.Pricing, totalUsage, prep.Hold.HeldMicroUSD)
 
 	var keyPtr *string
 	if prep.IdempotencyKey != "" {
 		keyPtr = &prep.IdempotencyKey
 	}
-	modelUsed := cmp.Or(synthRes.ModelUsed, plan.ModelUsed, prep.Pricing.ModelID)
+	modelUsed := cmp.Or(synthRes.ModelUsed, lastModelUsed, prep.Pricing.ModelID)
 
 	userContent := prep.Prompt
 	if prep.Attachment != nil && strings.TrimSpace(prep.Attachment.Name) != "" {
@@ -536,9 +591,21 @@ func RunHunterExecution(
 		}
 	}
 	snippet := fmt.Sprintf("Found %d active %s.", len(vacancies), pluralizeRole(len(vacancies)))
-	if cvUpdated && len(vacancies) == 0 {
-		snippet = "Updated CV Studio profile."
+	if len(vacancies) == 0 {
+		if state.mutated["pipeline"] && state.cvUpdated {
+			snippet = "Updated CV Studio & Tracker."
+		} else if state.mutated["pipeline"] {
+			snippet = "Updated Application Tracker."
+		} else if state.cvUpdated {
+			snippet = "Updated CV Studio profile."
+		}
 	}
+
+	mutated := make([]string, 0, len(state.mutated))
+	for k := range state.mutated {
+		mutated = append(mutated, k)
+	}
+	slices.Sort(mutated)
 
 	if txErr := db.TransactionWithAttempts(detached, 3, func(tx context.Context) error {
 		if _, settleErr := billing.SettleCredits(tx, billing.SettleInput{
@@ -580,6 +647,7 @@ func RunHunterExecution(
 		Session:      &prep.Session,
 		Subscription: nextSub,
 		Wallet:       nextWallet,
+		Mutated:      mutated,
 		Replayed:     false,
 	}, nil
 }
