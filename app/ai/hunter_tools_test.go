@@ -88,3 +88,91 @@ func TestDecodeHunterPlanResponseParsesParallelToolCallsAndFallbackJSON(t *testi
 		t.Fatalf("expected fallback legacy intent JSON parsed, got %+v", legacyPlan.SearchIntent)
 	}
 }
+
+func TestBuildHunterPlanMessagesIncludesFocusAndEcosystemTools(t *testing.T) {
+	defsBytes, _ := json.Marshal(buildHunterToolDefinitions())
+	defs := string(defsBytes)
+	for _, toolName := range []string{
+		`"get_cv_profile"`,
+		`"list_tracked_jobs"`,
+		`"get_vacancy_detail"`,
+		`"score_ats_match"`,
+		`"add_to_tracker"`,
+		`"update_tracker_item"`,
+	} {
+		if !strings.Contains(defs, toolName) {
+			t.Fatalf("expected tool definition %s in %s", toolName, defs)
+		}
+	}
+
+	focus := &HunterFocusContext{
+		PipelineItem: &models.PipelineItem{
+			ID:        42,
+			VacancyID: 99,
+			Stage:     models.StageInterviewing,
+			Vacancy: &models.Vacancy{
+				ID:            99,
+				Title:         "Staff Go Engineer",
+				Company:       "Xendit",
+				Location:      "Jakarta",
+				WorkplaceType: models.WorkplaceHybrid,
+			},
+		},
+	}
+	msgs := BuildHunterPlanMessages(nil, nil, "Draft follow-up email", focus, nil)
+	rawBytes, _ := json.Marshal(msgs)
+	raw := string(rawBytes)
+	if !strings.Contains(raw, "pipeline_item_id: 42") || !strings.Contains(raw, "Xendit") {
+		t.Fatalf("expected focused pipeline context in planner messages, got %s", raw)
+	}
+}
+
+func TestParseHunterTrackerAndPreferencesArgs(t *testing.T) {
+	updateArgs, err := ParseHunterTrackerUpdateArgs("```json\n{\"pipeline_item_id\": 12, \"stage\": \"INTERVIEWING\", \"note\": \"Thu 10:00\", \"email_draft\": {\"to\": \"hr@xendit.co\", \"subject\": \"Follow-up\", \"body\": \"Hello team\"}}\n```")
+	if err != nil {
+		t.Fatalf("ParseHunterTrackerUpdateArgs() error = %v", err)
+	}
+	if updateArgs.PipelineItemID != 12 || updateArgs.Stage != models.StageInterviewing || updateArgs.EmailDraft == nil || updateArgs.EmailDraft.To != "hr@xendit.co" {
+		t.Fatalf("unexpected parsed update args: %+v", updateArgs)
+	}
+
+	patch, err := ParseHunterCVPatchArgs(`{"preferences":{"target_roles":["Backend Engineer"],"work_models":["Remote"],"min_compensation":"Rp 25jt"}}`)
+	if err != nil || patch.Preferences == nil || patch.Preferences.MinCompensation != "Rp 25jt" {
+		t.Fatalf("expected preferences parsed in CV patch, got %+v (err=%v)", patch, err)
+	}
+}
+
+func TestShapeHunterMessagesWithActionsSearchExecutedFlag(t *testing.T) {
+	noSearchMsgs, _ := ShapeHunterMessagesWithActions(
+		nil,
+		nil,
+		"update tracker",
+		nil,
+		"",
+		[]string{"Tracker Updated: Engineer @ Acme -> applied"},
+		false,
+		4096,
+	)
+	if len(noSearchMsgs) == 0 {
+		t.Fatal("expected shaped messages when searchExecuted=false")
+	}
+	noSearchUser := noSearchMsgs[len(noSearchMsgs)-1]["content"]
+	if strings.Contains(noSearchUser, "<matched_vacancies>") {
+		t.Fatalf("expected <matched_vacancies> to be omitted when searchExecuted=false, got %q", noSearchUser)
+	}
+
+	searchMsgs, _ := ShapeHunterMessagesWithActions(
+		nil,
+		nil,
+		"find backend jobs",
+		nil,
+		"",
+		nil,
+		true,
+		4096,
+	)
+	searchUser := searchMsgs[len(searchMsgs)-1]["content"]
+	if !strings.Contains(searchUser, "<matched_vacancies>") {
+		t.Fatalf("expected <matched_vacancies> when searchExecuted=true, got %q", searchUser)
+	}
+}

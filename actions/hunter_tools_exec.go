@@ -1,0 +1,496 @@
+package actions
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"go.laravel.com/model"
+
+	"app/app/ai"
+	"app/app/ats"
+	"app/models"
+)
+
+type hunterExecState struct {
+	vacancies       []models.Vacancy
+	searchExecuted  bool
+	cvUpdated       bool
+	cvUpdateSummary string
+	actionSummaries []string
+	mutated         map[string]bool
+}
+
+type hunterStepPusher func(id, label, status string, meta map[string]any) error
+
+func executeHunterToolCalls(
+	ctx context.Context,
+	prep *PreparedHunterExecution,
+	state *hunterExecState,
+	calls []ai.HunterToolCall,
+	pushStep hunterStepPusher,
+	callbacks HunterStreamCallbacks,
+) ([]map[string]any, bool, error) {
+	toolMessages := make([]map[string]any, 0, len(calls))
+	hasReadTool := false
+
+	for idx, tc := range calls {
+		if ai.IsHunterReadTool(tc.Name) {
+			hasReadTool = true
+		}
+		outJSON, err := executeOneHunterToolCall(ctx, prep, state, idx, tc, pushStep, callbacks)
+		if err != nil {
+			return nil, hasReadTool, err
+		}
+		toolMessages = append(toolMessages, map[string]any{
+			"role":         "tool",
+			"tool_call_id": tc.ID,
+			"content":      outJSON,
+		})
+	}
+
+	return toolMessages, hasReadTool, nil
+}
+
+func executeOneHunterToolCall(
+	ctx context.Context,
+	prep *PreparedHunterExecution,
+	state *hunterExecState,
+	idx int,
+	tc ai.HunterToolCall,
+	pushStep hunterStepPusher,
+	callbacks HunterStreamCallbacks,
+) (string, error) {
+	switch tc.Name {
+	case "get_cv_profile":
+		stepID := fmt.Sprintf("step-read-cv-%d", idx)
+		if err := pushStep(stepID, "Reading CV Studio dossier", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		payload := marshalToolResult(summarizeCVProfileForTool(prep.Profile))
+		if err := pushStep(stepID, "Loaded CV Studio profile", models.HunterStepCompleted, nil); err != nil {
+			return "", err
+		}
+		return payload, nil
+
+	case "list_tracked_jobs":
+		stepID := fmt.Sprintf("step-read-tracker-%d", idx)
+		if err := pushStep(stepID, "Checking your Application Tracker", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		args := ai.ParseHunterListTrackedArgs(tc.Arguments)
+		items, err := queryUserTrackedJobs(ctx, prep.User, args)
+		if err != nil {
+			return marshalToolError("unable to load tracked jobs"), nil
+		}
+		if err := pushStep(stepID, fmt.Sprintf("Found %d tracked %s", len(items), pluralizeRole(len(items))), models.HunterStepCompleted, nil); err != nil {
+			return "", err
+		}
+		return marshalToolResult(map[string]any{"items": items, "count": len(items)}), nil
+
+	case "get_vacancy_detail":
+		args, parseErr := ai.ParseHunterVacancyIDArgs(tc.Arguments)
+		if parseErr != nil {
+			return marshalToolError("vacancy_id is required"), nil
+		}
+		stepID := fmt.Sprintf("step-read-vacancy-%d", args.VacancyID)
+		if err := pushStep(stepID, "Inspecting role requirements", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		vacancy, err := model.Query[models.Vacancy]().
+			WhereEq("id", args.VacancyID).
+			WhereEq("is_active", true).
+			First(ctx)
+		if err != nil {
+			return marshalToolError("vacancy not found"), nil
+		}
+		if err := pushStep(stepID, fmt.Sprintf("Loaded %s @ %s", vacancy.Title, vacancy.Company), models.HunterStepCompleted, nil); err != nil {
+			return "", err
+		}
+		return marshalToolResult(summarizeVacancyForTool(&vacancy)), nil
+
+	case "score_ats_match":
+		args, parseErr := ai.ParseHunterVacancyIDArgs(tc.Arguments)
+		if parseErr != nil {
+			return marshalToolError("vacancy_id is required"), nil
+		}
+		stepID := fmt.Sprintf("step-score-ats-%d", args.VacancyID)
+		if err := pushStep(stepID, "Running deterministic ATS match", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		vacancy, err := model.Find[models.Vacancy](ctx, args.VacancyID)
+		if err != nil {
+			return marshalToolError("vacancy not found"), nil
+		}
+		res := ats.ScoreMatch(profileToSnapshot(prep.Profile), vacancyToSnapshot(&vacancy))
+		if err := pushStep(stepID, fmt.Sprintf("ATS match: %d%% for %s", res.Score, vacancy.Company), models.HunterStepCompleted, nil); err != nil {
+			return "", err
+		}
+		return marshalToolResult(map[string]any{
+			"vacancy_id":       vacancy.ID,
+			"title":            vacancy.Title,
+			"company":          vacancy.Company,
+			"score":            res.Score,
+			"matched_keywords": res.MatchedKeywords,
+			"missing_keywords": res.MissingKeywords,
+			"suggestions":      res.Suggestions,
+		}), nil
+
+	case "update_cv_profile":
+		patch, parseErr := ai.ParseHunterCVPatchArgs(tc.Arguments)
+		if parseErr != nil {
+			return marshalToolError("invalid CV update payload"), nil
+		}
+		if err := pushStep("step-cv-update", "Updating your CV Studio profile", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		var (
+			appliedMode  string
+			summaryItems []string
+		)
+		savedProfile, saveErr := SaveCandidateProfile(ctx, prep.User, func(p *models.CandidateProfile) {
+			appliedMode, summaryItems = applyHunterCVPatch(p, &patch)
+		})
+		if saveErr != nil {
+			return "", saveErr
+		}
+		prep.Profile = savedProfile
+		state.cvUpdated = true
+		state.cvUpdateSummary = fmt.Sprintf("Mode: %s | Changes: %s", appliedMode, strings.Join(summaryItems, ", "))
+		state.mutated["cv"] = true
+
+		cvMeta := map[string]any{
+			"type":          "cv_updated",
+			"mode":          appliedMode,
+			"full_name":     savedProfile.FullName,
+			"headline":      savedProfile.Headline,
+			"summary_items": summaryItems,
+		}
+		if err := pushStep("step-cv-update", "Updated CV Studio profile", models.HunterStepCompleted, cvMeta); err != nil {
+			return "", err
+		}
+		return marshalToolResult(map[string]any{
+			"ok":            true,
+			"mode":          appliedMode,
+			"summary_items": summaryItems,
+		}), nil
+
+	case "search_vacancies":
+		intent := ai.ParseHunterIntentArgs(tc.Arguments)
+		if err := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); err != nil {
+			return "", err
+		}
+		compact := make([]map[string]any, 0, len(state.vacancies))
+		for _, v := range state.vacancies {
+			compact = append(compact, map[string]any{
+				"vacancy_id":     v.ID,
+				"title":          v.Title,
+				"company":        v.Company,
+				"location":       v.Location,
+				"workplace_type": v.WorkplaceType,
+				"salary":         v.Salary,
+			})
+		}
+		return marshalToolResult(map[string]any{"vacancies": compact, "count": len(compact)}), nil
+
+	case "add_to_tracker":
+		args, parseErr := ai.ParseHunterTrackerAddArgs(tc.Arguments)
+		if parseErr != nil {
+			return marshalToolError("vacancy_id is required"), nil
+		}
+		stage := cmp.Or(args.Stage, models.StageShortlisted)
+		if !IsValidPipelineStage(stage) {
+			return marshalToolError("invalid pipeline stage"), nil
+		}
+		stepID := fmt.Sprintf("step-tracker-add-%d", args.VacancyID)
+		if err := pushStep(stepID, "Saving role to Application Tracker", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		var notes []string
+		if args.Note != "" {
+			notes = []string{args.Note}
+		}
+		item, created, err := UpsertPipelineItem(ctx, prep.User, args.VacancyID, stage, notes)
+		if err != nil {
+			return marshalToolError("unable to add vacancy to tracker"), nil
+		}
+		state.mutated["pipeline"] = true
+
+		actionName := "updated"
+		if created {
+			actionName = "added"
+		}
+		summaryItems := []string{"Stage: " + item.Stage}
+		if args.Note != "" {
+			summaryItems = append(summaryItems, "Added note")
+		}
+		meta := buildPipelineStepMeta(actionName, item, summaryItems)
+		state.actionSummaries = append(state.actionSummaries, fmt.Sprintf("Tracker %s: %s (pipeline_item_id=%d, stage=%s)",
+			actionName, describePipelineTitle(item), item.ID, item.Stage))
+
+		if err := pushStep(stepID, "Saved to Application Tracker", models.HunterStepCompleted, meta); err != nil {
+			return "", err
+		}
+		return marshalToolResult(map[string]any{
+			"ok":               true,
+			"created":          created,
+			"pipeline_item_id": item.ID,
+			"vacancy_id":       item.VacancyID,
+			"stage":            item.Stage,
+			"ats_score":        item.ATSScore,
+		}), nil
+
+	case "update_tracker_item":
+		args, parseErr := ai.ParseHunterTrackerUpdateArgs(tc.Arguments)
+		if parseErr != nil {
+			return marshalToolError("pipeline_item_id is required"), nil
+		}
+		if args.Stage != "" && !IsValidPipelineStage(args.Stage) {
+			return marshalToolError("invalid pipeline stage"), nil
+		}
+		item, err := model.Query[models.PipelineItem]().
+			WhereEq("id", args.PipelineItemID).
+			WhereEq("user_id", prep.User.ID).
+			With("vacancy").
+			First(ctx)
+		if err != nil {
+			return marshalToolError("pipeline item not found"), nil
+		}
+		stepID := fmt.Sprintf("step-tracker-update-%d", item.ID)
+		if err := pushStep(stepID, "Updating Application Tracker entry", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+
+		patch := PipelineItemPatch{
+			Stage:             args.Stage,
+			NextInterviewDate: args.NextInterviewDate,
+			Note:              args.Note,
+			EmailDraft:        args.EmailDraft,
+		}
+		if updErr := UpdatePipelineItemFields(ctx, &item, patch); updErr != nil {
+			return marshalToolError("unable to update tracker item"), nil
+		}
+		RefreshPipelineScores(ctx, prep.User, []models.PipelineItem{item})
+		state.mutated["pipeline"] = true
+
+		summaryItems := summarizeTrackerPatch(args)
+		meta := buildPipelineStepMeta("updated", &item, summaryItems)
+		state.actionSummaries = append(state.actionSummaries, fmt.Sprintf("Tracker updated: %s (pipeline_item_id=%d, changes=%s)",
+			describePipelineTitle(&item), item.ID, strings.Join(summaryItems, ", ")))
+
+		if err := pushStep(stepID, "Updated Application Tracker entry", models.HunterStepCompleted, meta); err != nil {
+			return "", err
+		}
+		return marshalToolResult(map[string]any{
+			"ok":               true,
+			"pipeline_item_id": item.ID,
+			"stage":            item.Stage,
+			"has_email_draft":  item.EmailDraft != nil,
+			"changes":          summaryItems,
+		}), nil
+
+	default:
+		return marshalToolError("unknown tool"), nil
+	}
+}
+
+func runHunterVacancySearch(
+	ctx context.Context,
+	state *hunterExecState,
+	intent ai.HunterIntent,
+	pushStep hunterStepPusher,
+	callbacks HunterStreamCallbacks,
+) error {
+	if err := pushStep("step-search", "Scouting active job boards and listings", models.HunterStepRunning, nil); err != nil {
+		return err
+	}
+	vacancies, err := searchHunterVacancies(ctx, intent)
+	if err != nil {
+		return err
+	}
+	if len(vacancies) < 3 {
+		enqueueHunterDemand(ctx, intent)
+	}
+	state.searchExecuted = true
+	state.vacancies = vacancies
+	if err := pushStep("step-search", fmt.Sprintf("Matched %d verified role listings", len(vacancies)), models.HunterStepCompleted, nil); err != nil {
+		return err
+	}
+	if callbacks.OnJobs != nil {
+		if cbErr := callbacks.OnJobs(vacancies); cbErr != nil {
+			return cbErr
+		}
+	}
+	return nil
+}
+
+func queryUserTrackedJobs(ctx context.Context, user *models.User, args ai.HunterListTrackedArgs) ([]map[string]any, error) {
+	q := model.Query[models.PipelineItem]().
+		WhereEq("user_id", user.ID).
+		With("vacancy")
+	if args.Stage != "" && args.Stage != "all" {
+		q = q.WhereEq("stage", args.Stage)
+	}
+	items, err := q.OrderByDesc("updated_at").OrderByDesc("id").Limit(40).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	RefreshPipelineScores(ctx, user, items)
+
+	needle := strings.ToLower(strings.TrimSpace(args.Query))
+	out := make([]map[string]any, 0, min(len(items), 15))
+	for _, item := range items {
+		if needle != "" && !matchesTrackedQuery(item, needle) {
+			continue
+		}
+		entry := map[string]any{
+			"pipeline_item_id":    item.ID,
+			"vacancy_id":          item.VacancyID,
+			"stage":               item.Stage,
+			"ats_score":           item.ATSScore,
+			"applied_date":        item.AppliedDate,
+			"next_interview_date": item.NextInterviewDate,
+			"notes":               item.Notes.V,
+			"has_email_draft":     item.EmailDraft != nil,
+		}
+		if item.Vacancy != nil {
+			entry["title"] = item.Vacancy.Title
+			entry["company"] = item.Vacancy.Company
+			entry["location"] = item.Vacancy.Location
+			entry["workplace_type"] = item.Vacancy.WorkplaceType
+			entry["salary"] = item.Vacancy.Salary
+		}
+		if item.EmailDraft != nil {
+			entry["email_draft"] = item.EmailDraft.V
+		}
+		out = append(out, entry)
+		if len(out) >= 15 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func matchesTrackedQuery(item models.PipelineItem, needle string) bool {
+	if item.Vacancy != nil {
+		if strings.Contains(strings.ToLower(item.Vacancy.Title), needle) ||
+			strings.Contains(strings.ToLower(item.Vacancy.Company), needle) ||
+			strings.Contains(strings.ToLower(item.Vacancy.Location), needle) {
+			return true
+		}
+	}
+	for _, note := range item.Notes.V {
+		if strings.Contains(strings.ToLower(note), needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func summarizeCVProfileForTool(p *models.CandidateProfile) map[string]any {
+	if p == nil {
+		return map[string]any{}
+	}
+	out := map[string]any{
+		"full_name":      p.FullName,
+		"headline":       p.Headline,
+		"summary":        trimPipelineRunes(p.Summary, 1500),
+		"location":       p.Location,
+		"hard_skills":    p.HardSkills.V,
+		"soft_skills":    p.SoftSkills.V,
+		"experiences":    p.Experiences.V,
+		"projects":       p.Projects.V,
+		"organizations":  p.Organizations.V,
+		"education":      p.Education.V,
+		"certifications": p.Certifications.V,
+	}
+	if p.Contact != nil {
+		out["contact"] = p.Contact.V
+	}
+	if p.Preferences != nil {
+		out["preferences"] = p.Preferences.V
+	}
+	return out
+}
+
+func summarizeVacancyForTool(v *models.Vacancy) map[string]any {
+	desc := ""
+	if v.Description != nil {
+		desc = trimPipelineRunes(*v.Description, 2000)
+	}
+	return map[string]any{
+		"vacancy_id":      v.ID,
+		"title":           v.Title,
+		"company":         v.Company,
+		"location":        v.Location,
+		"workplace_type":  v.WorkplaceType,
+		"employment_type": v.EmploymentType,
+		"salary":          v.Salary,
+		"category":        v.Category,
+		"tags":            v.Tags.V,
+		"requirements":    v.Requirements.V,
+		"description":     desc,
+		"apply_email":     v.ApplyEmail,
+		"raw_url":         v.RawURL,
+	}
+}
+
+func buildPipelineStepMeta(action string, item *models.PipelineItem, summaryItems []string) map[string]any {
+	meta := map[string]any{
+		"type":             "pipeline_updated",
+		"action":           action,
+		"pipeline_item_id": item.ID,
+		"vacancy_id":       item.VacancyID,
+		"stage":            item.Stage,
+		"summary_items":    summaryItems,
+	}
+	if item.Vacancy != nil {
+		meta["title"] = item.Vacancy.Title
+		meta["company"] = item.Vacancy.Company
+	}
+	if item.EmailDraft != nil {
+		meta["email_draft"] = item.EmailDraft.V
+	}
+	return meta
+}
+
+func summarizeTrackerPatch(args ai.HunterTrackerUpdateArgs) []string {
+	var changes []string
+	if args.Stage != "" {
+		changes = append(changes, "Stage: "+args.Stage)
+	}
+	if args.NextInterviewDate != nil && strings.TrimSpace(*args.NextInterviewDate) != "" {
+		changes = append(changes, "Interview: "+strings.TrimSpace(*args.NextInterviewDate))
+	}
+	if args.Note != "" {
+		changes = append(changes, "Added note")
+	}
+	if args.EmailDraft != nil {
+		changes = append(changes, "Saved Email Draft")
+	}
+	if len(changes) == 0 {
+		changes = append(changes, "Updated item")
+	}
+	return changes
+}
+
+func describePipelineTitle(item *models.PipelineItem) string {
+	if item.Vacancy == nil {
+		return fmt.Sprintf("Role #%d", item.VacancyID)
+	}
+	return fmt.Sprintf("%s @ %s", item.Vacancy.Title, item.Vacancy.Company)
+}
+
+func marshalToolResult(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return `{}`
+	}
+	return string(b)
+}
+
+func marshalToolError(msg string) string {
+	return marshalToolResult(map[string]any{"error": msg})
+}

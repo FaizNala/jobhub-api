@@ -15,6 +15,10 @@ func createPlansSubscriptionsAndWalletsTables(ctx context.Context) error {
 		table.String("name")
 		table.BigInteger("monthly_allowance_micro_usd").Default(0)
 		table.Integer("max_context_tokens").Default(16000)
+		table.BigInteger("price_cents").Default(0)
+		table.String("currency").Default("USD")
+		table.Text("description").Nullable()
+		table.JSONB("features").Default("[]")
 		table.Boolean("is_active").Default(true)
 		table.Timestamps()
 	}); err != nil {
@@ -28,6 +32,10 @@ func createPlansSubscriptionsAndWalletsTables(ctx context.Context) error {
 			"name":                        "Free",
 			"monthly_allowance_micro_usd": int64(0),
 			"max_context_tokens":          16000,
+			"price_cents":                 int64(0),
+			"currency":                    "USD",
+			"description":                 "Core job discovery, application pipeline tracker, and deterministic ATS score.",
+			"features":                    db.NewJSON([]string{"Unlimited curated jobs feed", "Kanban pipeline tracker", "CV Studio & free ATS match"}),
 			"is_active":                   true,
 			"created_at":                  now,
 			"updated_at":                  now,
@@ -37,6 +45,10 @@ func createPlansSubscriptionsAndWalletsTables(ctx context.Context) error {
 			"name":                        "Pro",
 			"monthly_allowance_micro_usd": int64(5_000_000),
 			"max_context_tokens":          64000,
+			"price_cents":                 int64(1900),
+			"currency":                    "USD",
+			"description":                 "Full platform-managed AI credits, deep resume tailoring, and autonomous Hunter scouting.",
+			"features":                    db.NewJSON([]string{"$5 monthly AI credit allowance", "64k context window", "Deep CV AI audit & Hunter copilot"}),
 			"is_active":                   true,
 			"created_at":                  now,
 			"updated_at":                  now,

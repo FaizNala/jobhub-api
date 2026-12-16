@@ -12,27 +12,16 @@ const (
 )
 
 type AIModelPricing struct {
-	ID                       int64             `json:"id"`
-	Slug                     string            `json:"slug"`
 	ModelID                  string            `json:"model_id"`
 	FallbackModels           db.JSON[[]string] `json:"fallback_models"`
-	DisplayName              string            `json:"display_name"`
-	Tier                     string            `json:"tier" db:",default"`
-	MinPlanSlug              string            `json:"min_plan_slug" db:",default"`
-	InputMicroUSDPer1M       int64             `json:"input_micro_usd_per_1m" db:"input_micro_usd_per_1m"`
-	CachedInputMicroUSDPer1M int64             `json:"cached_input_micro_usd_per_1m" db:"cached_input_micro_usd_per_1m,default"`
-	OutputMicroUSDPer1M      int64             `json:"output_micro_usd_per_1m" db:"output_micro_usd_per_1m"`
+	Tier                     string            `json:"tier"`
+	InputMicroUSDPer1M       int64             `json:"input_micro_usd_per_1m"`
+	CachedInputMicroUSDPer1M int64             `json:"cached_input_micro_usd_per_1m"`
+	OutputMicroUSDPer1M      int64             `json:"output_micro_usd_per_1m"`
 	MaxContextTokens         int               `json:"max_context_tokens"`
-	MaxOutputTokens          int               `json:"max_output_tokens" db:",default"`
-	MarkupBps                int               `json:"markup_bps" db:",default"`
-	SupportsJSONSchema       bool              `json:"supports_json_schema" db:",default"`
-	IsActive                 bool              `json:"is_active" db:",default"`
-	CreatedAt                time.Time         `json:"created_at"`
-	UpdatedAt                time.Time         `json:"updated_at"`
-}
-
-func (AIModelPricing) TableName() string {
-	return "ai_model_pricing"
+	MaxOutputTokens          int               `json:"max_output_tokens"`
+	MarkupBps                int               `json:"markup_bps"`
+	SupportsJSONSchema       bool              `json:"supports_json_schema"`
 }
 
 type CVAuditRewrite struct {

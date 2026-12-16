@@ -54,17 +54,29 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 			wrapped := db.NewJSON(cur)
 			dst.Contact = &wrapped
 		}
-		if len(patch.HardSkills) > 0 {
-			dst.HardSkills = db.NewJSON(dedupeStrings(nil, patch.HardSkills))
+		if patch.Preferences != nil {
+			cur := models.JobPreferences{}
+			if dst.Preferences != nil {
+				cur = dst.Preferences.V
+			}
+			nextPrefs := applyHunterPreferencesPatch(cur, patch.Preferences)
+			wrapped := db.NewJSON(nextPrefs)
+			dst.Preferences = &wrapped
+			addSummary("Updated Preferences")
 		}
-		if len(patch.SoftSkills) > 0 {
-			dst.SoftSkills = db.NewJSON(dedupeStrings(nil, patch.SoftSkills))
-		}
-		combined := dedupeStrings(dst.HardSkills.V, dst.SoftSkills.V)
-		combined = dedupeStrings(combined, patch.Skills)
-		if len(combined) > 0 {
-			dst.Skills = db.NewJSON(combined)
-			addSummary(fmt.Sprintf("%d Skills", len(combined)))
+		if len(patch.HardSkills) > 0 || len(patch.SoftSkills) > 0 || len(patch.Skills) > 0 {
+			if len(patch.HardSkills) > 0 {
+				dst.HardSkills = db.NewJSON(dedupeStrings(nil, patch.HardSkills))
+			}
+			if len(patch.SoftSkills) > 0 {
+				dst.SoftSkills = db.NewJSON(dedupeStrings(nil, patch.SoftSkills))
+			}
+			combined := dedupeStrings(dst.HardSkills.V, dst.SoftSkills.V)
+			combined = dedupeStrings(combined, patch.Skills)
+			if len(combined) > 0 {
+				dst.Skills = db.NewJSON(combined)
+				addSummary(fmt.Sprintf("%d Skills", len(combined)))
+			}
 		}
 		if len(patch.Experiences) > 0 {
 			dst.Experiences = db.NewJSON(patch.Experiences)
@@ -128,6 +140,16 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		wrapped := db.NewJSON(cur)
 		dst.Contact = &wrapped
 	}
+	if patch.Preferences != nil {
+		cur := models.JobPreferences{}
+		if dst.Preferences != nil {
+			cur = dst.Preferences.V
+		}
+		nextPrefs := applyHunterPreferencesPatch(cur, patch.Preferences)
+		wrapped := db.NewJSON(nextPrefs)
+		dst.Preferences = &wrapped
+		addSummary("Updated Preferences")
+	}
 
 	nextHard := dedupeStrings(dst.HardSkills.V, patch.HardSkills)
 	nextSoft := dedupeStrings(dst.SoftSkills.V, patch.SoftSkills)
@@ -185,6 +207,34 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		summary = []string{"Profile already up to date"}
 	}
 	return mode, summary
+}
+
+func applyHunterPreferencesPatch(cur models.JobPreferences, incoming *models.JobPreferences) models.JobPreferences {
+	if incoming == nil {
+		return cur
+	}
+	if roles := dedupeStrings(nil, incoming.TargetRoles); len(roles) > 0 {
+		cur.TargetRoles = roles
+	}
+	if modelsList := dedupeStrings(nil, incoming.WorkModels); len(modelsList) > 0 {
+		cur.WorkModels = modelsList
+	}
+	if locs := dedupeStrings(nil, incoming.TargetLocations); len(locs) > 0 {
+		cur.TargetLocations = locs
+	}
+	if v := strings.TrimSpace(incoming.MinCompensation); v != "" {
+		cur.MinCompensation = v
+	}
+	if incoming.SalaryMin != nil {
+		cur.SalaryMin = incoming.SalaryMin
+	}
+	if v := strings.TrimSpace(incoming.SalaryCurrency); v != "" {
+		cur.SalaryCurrency = v
+	}
+	if v := strings.TrimSpace(incoming.SalaryPeriod); v != "" {
+		cur.SalaryPeriod = v
+	}
+	return cur
 }
 
 func dedupeStrings(existing, incoming []string) []string {

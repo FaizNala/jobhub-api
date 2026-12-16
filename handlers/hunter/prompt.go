@@ -21,6 +21,8 @@ type PromptInput struct {
 	SessionID      int64       `json:"session_id"`
 	Prompt         string      `json:"prompt"`
 	IdempotencyKey string      `json:"idempotency_key"`
+	PipelineItemID int64       `json:"pipeline_item_id"`
+	VacancyID      int64       `json:"vacancy_id"`
 	File           *web.Upload `json:"file"`
 }
 
@@ -66,7 +68,18 @@ func StorePrompt(r *web.Request) *web.Response {
 		return errResp
 	}
 
-	prep, err := actions.PrepareHunterExecution(r, user, form.SessionID, form.Prompt, form.IdempotencyKey, attachment)
+	prep, err := actions.PrepareHunterExecutionWithFocus(
+		r,
+		user,
+		form.SessionID,
+		form.Prompt,
+		form.IdempotencyKey,
+		attachment,
+		actions.HunterFocusInput{
+			PipelineItemID: form.PipelineItemID,
+			VacancyID:      form.VacancyID,
+		},
+	)
 	if err != nil {
 		return mapHunterPrepError(err)
 	}
@@ -117,7 +130,18 @@ func StreamPrompt(r *web.Request) *web.Response {
 		return errResp
 	}
 
-	prep, err := actions.PrepareHunterExecution(r, user, session.ID, form.Prompt, form.IdempotencyKey, attachment)
+	prep, err := actions.PrepareHunterExecutionWithFocus(
+		r,
+		user,
+		session.ID,
+		form.Prompt,
+		form.IdempotencyKey,
+		attachment,
+		actions.HunterFocusInput{
+			PipelineItemID: form.PipelineItemID,
+			VacancyID:      form.VacancyID,
+		},
+	)
 	if err != nil {
 		return mapHunterPrepError(err)
 	}

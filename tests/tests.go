@@ -11,6 +11,8 @@ import (
 func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	with = append([]laraveltest.Option{
 		laraveltest.Env(map[string]string{
+			"AI_DEEP_MODEL":        "anthropic/claude-3.5-sonnet",
+			"AI_MODEL":             "openai/gpt-4o-mini",
 			"APP_ENV":              "testing",
 			"APP_DEBUG":            "true",
 			"BCRYPT_ROUNDS":        "4",

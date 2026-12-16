@@ -3,6 +3,7 @@ package feature_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,9 +137,8 @@ func TestFreeUserRunsStandardAuditAndSettlesActualUsage(t *testing.T) {
 		if body["model"] != "openai/gpt-4o-mini" {
 			return false
 		}
-		_, hasModels := body["models"]
 		_, hasProvider := body["provider"]
-		return hasModels && hasProvider && req.HasHeader("Authorization", "Bearer test-openrouter-key")
+		return hasProvider && req.HasHeader("Authorization", "Bearer test-openrouter-key")
 	})
 
 	// Replay with identical idempotency_key returns 200 OK without calling upstream again.
@@ -368,5 +368,64 @@ func TestUpstreamFailureMalformedJSONAndMissingKeyRefundOrFailCleanly(t *testing
 	}
 	if holdsCount != 0 {
 		t.Fatalf("expected zero holds when AI_API_KEY is missing, got %d", holdsCount)
+	}
+}
+
+func TestEnvAIModelOverridesDBAndFallsBackWhenResponseFormatRejected(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20128/v1",
+		"AI_API_KEY":         "9router-test-key",
+		"AI_MODEL":           "combo-fast",
+		"AI_DEEP_MODEL":      "combo-pro",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	aiServer := httpclienttest.New(client).Respond(
+		"localhost:20128/v1/chat/completions",
+		httpclienttest.NewSequence(
+			httpclienttest.JSON(map[string]any{
+				"error": map[string]any{"message": "response_format unsupported by backend model"},
+			}).WithStatus(http.StatusBadRequest),
+			openRouterAuditResponse(
+				"combo-fast",
+				"Strong distributed Go profile with clear latency ownership.",
+				88,
+				0,
+			),
+		),
+	)
+
+	userID, token := registerBillingTestUser(client, "ai-9router-audit@example.com")
+	wallet, err := model.Query[models.CreditWallet]().WhereEq("user_id", userID).First(client.Context())
+	if err != nil {
+		t.Fatalf("load wallet: %v", err)
+	}
+	if err := model.Update(client.Context(), &wallet, db.Values{
+		"topup_balance_micro_usd": int64(50_000),
+	}); err != nil {
+		t.Fatalf("seed wallet: %v", err)
+	}
+
+	client.WithToken(token).
+		PostJSON("/api/v1/cv/audit", map[string]any{
+			"idempotency_key": "9router-audit-1",
+		}).
+		AssertCreated().
+		AssertJSONPath("data.audit.model_used", "combo-fast").
+		AssertJSONPath("data.audit.result.overall_score", 88)
+
+	aiServer.AssertSentCount(2)
+	sent := aiServer.Sent()
+	firstBody := string(sent[0].Body)
+	retryBody := string(sent[1].Body)
+
+	if !strings.Contains(firstBody, `"model":"combo-fast"`) || !strings.Contains(firstBody, `"response_format"`) {
+		t.Fatalf("expected initial request with combo-fast and response_format, got %s", firstBody)
+	}
+	if strings.Contains(firstBody, `"models":[`) || strings.Contains(firstBody, `"require_parameters"`) {
+		t.Fatalf("expected OpenRouter-only fields omitted for 9Router URL, got %s", firstBody)
+	}
+	if !strings.Contains(retryBody, `"model":"combo-fast"`) || strings.Contains(retryBody, `"response_format"`) {
+		t.Fatalf("expected retry request without response_format, got %s", retryBody)
 	}
 }

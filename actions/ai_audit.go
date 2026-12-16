@@ -21,7 +21,7 @@ import (
 
 var (
 	ErrAuditInProgress    = errors.New("a CV audit with this idempotency key is already running")
-	ErrAuditModelNotFound = errors.New("no active AI model pricing row configured")
+	ErrAuditModelNotFound = errors.New("AI_MODEL is not configured")
 )
 
 type InsufficientAuditCreditsError struct {
@@ -62,40 +62,35 @@ func SelectAuditModel(ctx context.Context, planSlug string) (models.AIModelPrici
 		desiredTier = models.AITierDeep
 	}
 
-	selected, err := model.Query[models.AIModelPricing]().
-		WhereEq("is_active", true).
-		WhereEq("tier", desiredTier).
-		OrderBy("id").
-		First(ctx)
-	if err == nil {
-		return selected, nil
+	aiCfg := services.From(ctx).AI
+	envModel := strings.TrimSpace(aiCfg.Model)
+	if desiredTier == models.AITierDeep {
+		envModel = cmp.Or(strings.TrimSpace(aiCfg.DeepModel), envModel)
 	}
-	if !db.IsNotFound(err) {
-		return models.AIModelPricing{}, fmt.Errorf("query ai model pricing: %w", err)
+	if envModel == "" {
+		return models.AIModelPricing{}, ErrAuditModelNotFound
 	}
 
-	if desiredTier != models.AITierStandard {
-		fallback, fbErr := model.Query[models.AIModelPricing]().
-			WhereEq("is_active", true).
-			WhereEq("tier", models.AITierStandard).
-			OrderBy("id").
-			First(ctx)
-		if fbErr == nil {
-			return fallback, nil
-		}
+	pricing := models.AIModelPricing{
+		ModelID:                  envModel,
+		FallbackModels:           db.NewJSON([]string{}),
+		Tier:                     desiredTier,
+		InputMicroUSDPer1M:       150_000,
+		CachedInputMicroUSDPer1M: 75_000,
+		OutputMicroUSDPer1M:      600_000,
+		MaxContextTokens:         128000,
+		MaxOutputTokens:          1500,
+		MarkupBps:                2500,
+		SupportsJSONSchema:       true,
 	}
-
-	anyActive, anyErr := model.Query[models.AIModelPricing]().
-		WhereEq("is_active", true).
-		OrderBy("id").
-		First(ctx)
-	if anyErr != nil {
-		if db.IsNotFound(anyErr) {
-			return models.AIModelPricing{}, ErrAuditModelNotFound
-		}
-		return models.AIModelPricing{}, fmt.Errorf("query fallback ai model: %w", anyErr)
+	if desiredTier == models.AITierDeep {
+		pricing.MaxContextTokens = 200000
+		pricing.MaxOutputTokens = 2000
 	}
-	return anyActive, nil
+	if !ai.IsOpenRouterURL(aiCfg.BaseURL) {
+		pricing.SupportsJSONSchema = strings.Contains(strings.ToLower(aiCfg.BaseURL), "api.openai.com")
+	}
+	return pricing, nil
 }
 
 func LoadCVAuditDashboard(ctx context.Context, user *models.User) (*CVAuditDashboard, error) {

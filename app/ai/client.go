@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -61,8 +62,12 @@ func normalizeBaseAndTimeout(cfg services.AIConfig) (string, time.Duration) {
 	return baseURL, timeout
 }
 
+func IsOpenRouterURL(baseURL string) bool {
+	return strings.Contains(strings.ToLower(baseURL), "openrouter.ai")
+}
+
 func attachOpenRouterOptions(payload map[string]any, baseURL string, pricing models.AIModelPricing, requireParams bool) {
-	if !strings.Contains(strings.ToLower(baseURL), "openrouter.ai") {
+	if !IsOpenRouterURL(baseURL) {
 		return
 	}
 	if len(pricing.FallbackModels.V) > 0 {
@@ -105,24 +110,9 @@ func CompleteAuditJSON(
 	}
 	attachOpenRouterOptions(payload, baseURL, pricing, true)
 
-	res, err := httpclient.Timeout(timeout).
-		Token(cfg.APIKey).
-		AcceptJSON().
-		JSON(payload).
-		Post(ctx, baseURL+"/chat/completions")
+	decoded, err := postAuditPayload(ctx, cfg.APIKey, baseURL, timeout, pricing.ModelID, payload)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUpstreamUnavailable, err)
-	}
-	if res.Status >= http.StatusBadRequest {
-		return nil, fmt.Errorf("%w: HTTP %d", ErrUpstreamUnavailable, res.Status)
-	}
-
-	decoded, err := res.JSON[openAIChatResponse]()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
-	}
-	if len(decoded.Choices) == 0 {
-		return nil, ErrInvalidStructuredOutput
+		return nil, err
 	}
 
 	audit, err := parseAuditResult(decoded.Choices[0].Message.Content)
@@ -140,6 +130,53 @@ func CompleteAuditJSON(
 			CostUSD:          max(0, decoded.Usage.Cost),
 		},
 	}, nil
+}
+
+func postAuditPayload(
+	ctx context.Context,
+	apiKey, baseURL string,
+	timeout time.Duration,
+	modelID string,
+	payload map[string]any,
+) (*openAIChatResponse, error) {
+	res, err := httpclient.Timeout(timeout).
+		Token(apiKey).
+		AcceptJSON().
+		JSON(payload).
+		Post(ctx, baseURL+"/chat/completions")
+	if err != nil {
+		slog.Warn("ai audit upstream unavailable", "model", modelID, "base_url", baseURL, "err", err)
+		return nil, fmt.Errorf("%w: %v", ErrUpstreamUnavailable, err)
+	}
+
+	// Retry once without response_format for proxies/models (e.g. 9Router backends) that reject strict schema modes.
+	if (res.Status == http.StatusBadRequest || res.Status == http.StatusUnprocessableEntity) && payload["response_format"] != nil {
+		slog.Warn("ai audit retrying without response_format", "status", res.Status, "model", modelID, "base_url", baseURL, "body", trimToRunes(string(res.Body), 300))
+		delete(payload, "response_format")
+		res, err = httpclient.Timeout(timeout).
+			Token(apiKey).
+			AcceptJSON().
+			JSON(payload).
+			Post(ctx, baseURL+"/chat/completions")
+		if err != nil {
+			slog.Warn("ai audit retry unavailable", "model", modelID, "base_url", baseURL, "err", err)
+			return nil, fmt.Errorf("%w: %v", ErrUpstreamUnavailable, err)
+		}
+	}
+
+	if res.Status >= http.StatusBadRequest {
+		slog.Warn("ai audit upstream failed", "status", res.Status, "model", modelID, "base_url", baseURL, "body", trimToRunes(string(res.Body), 300))
+		return nil, fmt.Errorf("%w: HTTP %d", ErrUpstreamUnavailable, res.Status)
+	}
+
+	decoded, err := res.JSON[openAIChatResponse]()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
+	}
+	if len(decoded.Choices) == 0 {
+		return nil, ErrInvalidStructuredOutput
+	}
+	return &decoded, nil
 }
 
 func parseAuditResult(raw string) (models.CVAuditResult, error) {

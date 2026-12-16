@@ -72,6 +72,7 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Get("/{item}", pipeline.Show).Name("pipeline.show")
 		route.Put("/{item}/stage", pipeline.UpdateStage).Name("pipeline.stage.update")
 		route.Post("/{item}/notes", pipeline.StoreNote).Name("pipeline.notes.store")
+		route.Put("/{item}/draft", pipeline.UpdateDraft).Name("pipeline.draft.update")
 		route.Delete("/{item}", pipeline.Destroy).Name("pipeline.destroy")
 	})
 

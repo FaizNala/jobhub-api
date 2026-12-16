@@ -30,9 +30,11 @@ type BillingConfig struct {
 }
 
 type AIConfig struct {
-	BaseURL string
-	APIKey  string
-	Timeout time.Duration
+	BaseURL   string
+	APIKey    string
+	Model     string
+	DeepModel string
+	Timeout   time.Duration
 }
 
 type ScraperConfig struct {
@@ -106,9 +108,11 @@ func New(env *config.Env, app *laravel.App) Services {
 			Timeout:       10 * time.Second,
 		},
 		AI: AIConfig{
-			BaseURL: cmp.Or(env.String("AI_BASE_URL", "https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1"),
-			APIKey:  env.String("AI_API_KEY", ""),
-			Timeout: time.Duration(aiTimeoutSec) * time.Second,
+			BaseURL:   cmp.Or(env.String("AI_BASE_URL", "https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1"),
+			APIKey:    env.String("AI_API_KEY", ""),
+			Model:     env.String("AI_MODEL", ""),
+			DeepModel: env.String("AI_DEEP_MODEL", ""),
+			Timeout:   time.Duration(aiTimeoutSec) * time.Second,
 		},
 		Scraper: ScraperConfig{
 			WebhookSecret:  env.String("SCRAPER_WEBHOOK_SECRET", defaultWebhookSecret),
