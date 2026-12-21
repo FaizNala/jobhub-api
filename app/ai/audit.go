@@ -5,9 +5,14 @@ import (
 	"math"
 	"strings"
 
-	"app/app/ats"
 	"app/models"
 )
+
+type ATSBaseline struct {
+	Score           int
+	MatchedKeywords []string
+	MissingKeywords []string
+}
 
 const defaultAuditSystemPrompt = `You are a concise, strict executive resume reviewer and ATS strategist.
 Analyze ONLY the data inside <candidate_profile>, <target_vacancy>, and <ats_baseline>.
@@ -77,7 +82,7 @@ func CalculateActualCostMicroUSD(pricing models.AIModelPricing, usage Completion
 func ShapeAuditPrompt(
 	profile *models.CandidateProfile,
 	vacancy *models.Vacancy,
-	baseline ats.MatchResult,
+	baseline ATSBaseline,
 	contextBudgetTokens int,
 ) (string, string) {
 	budgetChars := max(4000, EffectiveContextTokens(contextBudgetTokens, contextBudgetTokens)*2)

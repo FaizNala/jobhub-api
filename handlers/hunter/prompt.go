@@ -28,7 +28,7 @@ type PromptInput struct {
 
 func (f *PromptInput) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Prompt, rule.When(f.File == nil, rule.Required, rule.Min(2)), rule.Max(2000)),
+		rule.Field(&f.Prompt, rule.When(f.File == nil, rule.Required, rule.Min(2)), rule.Max(12000)),
 		rule.Field(&f.IdempotencyKey, rule.Max(120)),
 		rule.Field(&f.File, rule.Max(5120), rule.Extensions("pdf"), rule.Mimes("pdf")),
 	)
@@ -115,7 +115,7 @@ func StorePrompt(r *web.Request) *web.Response {
 //	@Router		/v1/hunter/sessions/{session}/stream [post]
 func StreamPrompt(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
-	session, failResp := loadOwnedSession(r, user)
+	session, failResp := authorizeOwnedSession(r, models.UpdateHunterSession)
 	if failResp != nil {
 		return failResp
 	}

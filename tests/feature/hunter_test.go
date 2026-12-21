@@ -1,7 +1,9 @@
 package feature_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -708,6 +710,427 @@ func TestHunterUsesEnvAIModelForNonOpenRouterGateway(t *testing.T) {
 			!strings.Contains(body, `"stream_options"`) &&
 			!strings.Contains(body, `"file-parser"`)
 	})
+}
+
+func buildFeatureTestPDF(contentStream string) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, 0, 5)
+	writeObj := func(num int, body string) {
+		offsets = append(offsets, buf.Len())
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", num, body)
+	}
+	writeObj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+	writeObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>")
+	writeObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	writeObj(5, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(contentStream), contentStream))
+	xrefOffset := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xrefOffset)
+	return buf.Bytes()
+}
+
+func TestHunter9RouterRealPDFChainedSearchAddRemoveTracker(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20128/v1",
+		"AI_API_KEY":         "9router-test-key",
+		"AI_MODEL":           "9r-hunter-combo",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	// Keyword "Golang" lives only in Tags/Requirements (not Title/Company).
+	vac := models.Vacancy{
+		Title:          "Backend Systems Architect",
+		Company:        "FinScale",
+		CompanyInitial: "F",
+		Location:       "Jakarta, Indonesia",
+		WorkplaceType:  models.WorkplaceRemote,
+		EmploymentType: models.EmploymentFullTime,
+		Salary:         "Rp 35jt",
+		Category:       "tech",
+		Tags:           db.NewJSON([]string{"Golang", "PostgreSQL"}),
+		CardVariant:    "dark",
+		Requirements:   db.NewJSON([]string{"Golang", "Microservices"}),
+		SourceProvider: "manual",
+		IsActive:       true,
+	}
+	if err := model.Create(client.Context(), &vac); err != nil {
+		t.Fatalf("create vacancy: %v", err)
+	}
+
+	aiServer := httpclienttest.New(client).Respond(
+		"localhost:20128/v1/chat/completions",
+		httpclienttest.NewSequence(
+			// Turn 1: Extract PDF + search_vacancies (non-read tools!). Loop must NOT break.
+			httpclienttest.JSON(map[string]any{
+				"model": "9r-hunter-combo",
+				"choices": []map[string]any{{
+					"message": map[string]any{
+						"content": "",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "call_cv_9r",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "update_cv_profile",
+									"arguments": `{"mode":"merge","location":"Jakarta, Indonesia","hard_skills":["Golang","PostgreSQL"]}`,
+								},
+							},
+							{
+								"id":   "call_search_9r",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "search_vacancies",
+									"arguments": `{"keywords":["golang"]}`,
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 350, "completion_tokens": 70},
+			}),
+			// Turn 2: Chain add_to_tracker using vacancy_id discovered in Turn 1!
+			httpclienttest.JSON(map[string]any{
+				"model": "9r-hunter-combo",
+				"choices": []map[string]any{{
+					"message": map[string]any{
+						"content": "",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "call_track_9r",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "add_to_tracker",
+									"arguments": fmt.Sprintf(`{"vacancy_id":%d,"stage":"shortlisted","note":"Matched Golang profile"}`, vac.ID),
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 420, "completion_tokens": 30},
+			}),
+			// Turn 3: Stream final natural response.
+			openRouterSSEChunksResponse([]string{"CV sudah diperbarui dan Backend Systems Architect di FinScale sudah masuk Tracker."}, 0),
+		),
+	)
+
+	userID, token, _ := seedFundedUser(t, client, "hunter-chain@example.com", 50_000)
+	session := client.WithToken(token).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+
+	pdfBytes := buildFeatureTestPDF("BT /F1 12 Tf 72 720 Td (Faiz Nala Golang Architect Jakarta) Tj ET")
+	client.WithToken(token).Upload(
+		"/api/v1/hunter/sessions/"+itoa64(session.ID)+"/stream",
+		url.Values{
+			"prompt":          {"Baca CV PDF ini, cari loker Golang, lalu masukkan ke tracker"},
+			"idempotency_key": {"9r-chain-pdf-1"},
+		},
+		webtest.File{
+			Field:   "file",
+			Name:    "faiz-golang.pdf",
+			Content: pdfBytes,
+		},
+	).AssertOK().
+		AssertSee("cv_updated").
+		AssertSee("Updated Location").
+		AssertSee("event: jobs").
+		AssertSee("Backend Systems Architect").
+		AssertSee("pipeline_updated").
+		AssertSee("event: done")
+
+	aiServer.AssertSentCount(3)
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		body := string(req.Body)
+		return strings.Contains(body, "<attached_pdf") &&
+			strings.Contains(body, "Faiz Nala Golang Architect Jakarta")
+	})
+
+	profile, err := model.Query[models.CandidateProfile]().WhereEq("user_id", userID).First(client.Context())
+	if err != nil || profile.Location != "Jakarta, Indonesia" {
+		t.Fatalf("expected profile location updated to Jakarta, got %+v (err=%v)", profile, err)
+	}
+
+	pipeItem, err := model.Query[models.PipelineItem]().
+		WhereEq("user_id", userID).
+		WhereEq("vacancy_id", vac.ID).
+		First(client.Context())
+	if err != nil || pipeItem.Stage != models.StageShortlisted || pipeItem.ATSScore == nil || *pipeItem.ATSScore == 0 {
+		t.Fatalf("expected pipeline item chained and scored via Hunter, got %+v (err=%v)", pipeItem, err)
+	}
+}
+
+func TestHunterRecoversPrematureNarrationAndInjectsFocusedTrackedRoleContext(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20128/v1",
+		"AI_API_KEY":         "9router-test-key",
+		"AI_MODEL":           "kr/claude-haiku-4.5-agentic",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	userID, token, _ := seedFundedUser(t, client, "hunter-recovery@example.com", 50_000)
+
+	desc := "Lead fintech payment APIs and Go microservices."
+	vac := models.Vacancy{
+		Title:          "Backend Payment Lead",
+		Company:        "KirimPay",
+		CompanyInitial: "K",
+		Location:       "Jakarta, Indonesia",
+		WorkplaceType:  models.WorkplaceHybrid,
+		EmploymentType: models.EmploymentFullTime,
+		Salary:         "Rp 30jt",
+		Category:       "tech",
+		Tags:           db.NewJSON([]string{"Golang", "Fintech"}),
+		CardVariant:    "dark",
+		Requirements:   db.NewJSON([]string{"Golang", "PostgreSQL", "Payments"}),
+		Description:    &desc,
+		SourceProvider: "manual",
+		IsActive:       true,
+	}
+	if err := model.Create(client.Context(), &vac); err != nil {
+		t.Fatalf("create vacancy: %v", err)
+	}
+
+	// Track the job first so pipeline_item_id resolves during Ask AI handoff.
+	pipeResp := client.WithToken(token).
+		PostJSON("/api/v1/pipeline", map[string]any{
+			"vacancy_id": vac.ID,
+			"stage":      models.StageShortlisted,
+		}).
+		AssertCreated().
+		JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+
+	// Simulate narrate-and-stop on turn 1, automatic recovery tool call on turn 2, and final prose on turn 3.
+	aiServer := httpclienttest.New(client).Respond(
+		"localhost:20128/v1/chat/completions",
+		httpclienttest.NewSequence(
+			httpclienttest.JSON(map[string]any{
+				"model": "kr/claude-haiku-4.5-agentic",
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message": map[string]any{
+						"content": "Baik, saya akan memperbarui CV Anda. Mari saya ambil profil lengkapmu terlebih dahulu untuk melihat semua detail.",
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 300, "completion_tokens": 25},
+			}),
+			httpclienttest.JSON(map[string]any{
+				"model": "kr/claude-haiku-4.5-agentic",
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"content": "",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "call_cv_translate",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "update_cv_profile",
+									"arguments": `{"mode":"merge","headline":"Senior Go Backend Engineer"}`,
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 380, "completion_tokens": 40},
+			}),
+			openRouterSSEChunksResponse([]string{"CV Anda sudah diperbarui ke bahasa Inggris profesional dan siap untuk Backend Payment Lead @ KirimPay."}, 0),
+		),
+	)
+
+	session := client.WithToken(token).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+
+	client.WithToken(token).
+		PostJSON("/api/v1/hunter/sessions/"+itoa64(session.ID)+"/stream", map[string]any{
+			"prompt":           "Update CV saya ke bahasa Inggris untuk role ini",
+			"pipeline_item_id": pipeResp.ID,
+			"idempotency_key":  "recover-narrate-1",
+		}).
+		AssertOK().
+		AssertSee("cv_updated").
+		AssertSee("Senior Go Backend Engineer").
+		AssertSee("event: done")
+
+	aiServer.AssertSentCount(3)
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		return strings.Contains(string(req.Body), `"tool_choice":"required"`)
+	})
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		body := string(req.Body)
+		return strings.Contains(body, `pipeline_item_id: `) &&
+			strings.Contains(body, "Backend Payment Lead") &&
+			strings.Contains(body, "KirimPay") &&
+			strings.Contains(body, "<tracked_jobs>")
+	})
+
+	profile, err := model.Query[models.CandidateProfile]().WhereEq("user_id", userID).First(client.Context())
+	if err != nil || profile.Headline != "Senior Go Backend Engineer" {
+		t.Fatalf("expected CV updated after narration recovery, got %+v (err=%v)", profile, err)
+	}
+
+	msgs, err := model.Query[models.HunterMessage]().
+		WhereEq("session_id", session.ID).
+		WhereEq("role", models.HunterRoleUser).
+		Get(client.Context())
+	if err != nil || len(msgs) != 1 || msgs[0].Content != "Update CV saya ke bahasa Inggris untuk role ini" {
+		t.Fatalf("expected clean user message content without bracket prefix, got %+v (err=%v)", msgs, err)
+	}
+	if msgs[0].ContextMeta == nil || msgs[0].ContextMeta.V.Focus == nil || msgs[0].ContextMeta.V.Focus.PipelineItemID != pipeResp.ID {
+		t.Fatalf("expected structured focus persisted in ContextMeta, got %+v", msgs[0].ContextMeta)
+	}
+
+	reloadedSession, err := model.Find[models.HunterSession](client.Context(), session.ID)
+	if err != nil || reloadedSession.FocusContext == nil || reloadedSession.FocusContext.V.PipelineItemID != pipeResp.ID {
+		t.Fatalf("expected session focus_context persisted in DB, got %+v (err=%v)", reloadedSession.FocusContext, err)
+	}
+}
+
+func TestHunterSessionFocusPersistenceInheritancePatchAndIDOR(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20128/v1",
+		"AI_API_KEY":         "9router-test-key",
+		"AI_MODEL":           "9r-hunter-combo",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	_, tokenOwner, _ := seedFundedUser(t, client, "focus-owner@example.com", 50_000)
+	_, tokenOther, _ := seedFundedUser(t, client, "focus-other@example.com", 50_000)
+
+	vac := models.Vacancy{
+		Title:          "Staff Backend Engineer",
+		Company:        "PayGrid",
+		CompanyInitial: "P",
+		Location:       "Jakarta",
+		WorkplaceType:  models.WorkplaceHybrid,
+		EmploymentType: models.EmploymentFullTime,
+		Salary:         "Rp 40jt",
+		Category:       "tech",
+		CardVariant:    "dark",
+		SourceProvider: "manual",
+		IsActive:       true,
+	}
+	if err := model.Create(client.Context(), &vac); err != nil {
+		t.Fatalf("create vacancy: %v", err)
+	}
+
+	otherPipe := client.WithToken(tokenOther).
+		PostJSON("/api/v1/pipeline", map[string]any{"vacancy_id": vac.ID, "stage": models.StageShortlisted}).
+		AssertCreated().
+		JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+
+	// Creating session with another user's pipeline_item_id must silently strip unowned focus_context (IDOR safe).
+	idorSess := client.WithToken(tokenOwner).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{
+			"title": "IDOR Probe",
+			"focus_context": map[string]any{
+				"kind":             "pipeline",
+				"pipeline_item_id": otherPipe.ID,
+				"label":            "Forged Label",
+			},
+		}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+	if idorSess.FocusContext != nil {
+		t.Fatalf("expected unowned pipeline_item_id stripped from session focus_context, got %+v", idorSess.FocusContext)
+	}
+
+	ownerPipe := client.WithToken(tokenOwner).
+		PostJSON("/api/v1/pipeline", map[string]any{"vacancy_id": vac.ID, "stage": models.StageInterviewing}).
+		AssertCreated().
+		JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+
+	// Create session directly focused on owner's tracked item (simulating Tracker Ask AI launch).
+	sess := client.WithToken(tokenOwner).
+		PostJSON("/api/v1/hunter/sessions", map[string]any{
+			"focus_context": map[string]any{
+				"kind":             "pipeline",
+				"pipeline_item_id": ownerPipe.ID,
+			},
+		}).
+		AssertCreated().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+	if sess.FocusContext == nil || sess.FocusContext.V.PipelineItemID != ownerPipe.ID || sess.FocusContext.V.Label != "Staff Backend Engineer @ PayGrid" {
+		t.Fatalf("expected canonical session focus_context saved on create, got %+v", sess.FocusContext)
+	}
+
+	aiServer := httpclienttest.New(client).Respond(
+		"localhost:20128/v1/chat/completions",
+		openRouterSSEChunksResponse([]string{"Berdasarkan interview di PayGrid, persiapkan arsitektur Go high-throughput."}, 0),
+	)
+
+	// Send prompt WITHOUT pipeline_item_id/vacancy_id in request body; backend must inherit from session.focus_context!
+	client.WithToken(tokenOwner).
+		PostJSON("/api/v1/hunter/sessions/"+itoa64(sess.ID)+"/stream", map[string]any{
+			"prompt":          "Apa fokus utama interview role ini?",
+			"idempotency_key": "inherit-focus-1",
+		}).
+		AssertOK().
+		AssertSee("PayGrid")
+
+	aiServer.AssertSent(func(req *httpclienttest.Request) bool {
+		body := string(req.Body)
+		return strings.Contains(body, `pipeline_item_id: `+itoa64(ownerPipe.ID)) &&
+			strings.Contains(body, "Staff Backend Engineer")
+	})
+
+	// Clear focus_context via PATCH /api/v1/hunter/sessions/{session} and verify DB persistence.
+	cleared := client.WithToken(tokenOwner).
+		PatchJSON("/api/v1/hunter/sessions/"+itoa64(sess.ID), map[string]any{
+			"clear_focus": true,
+		}).
+		AssertOK().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+	if cleared.FocusContext != nil {
+		t.Fatalf("expected PATCH clear_focus to clear focus_context, got %+v", cleared.FocusContext)
+	}
+	reloadedCleared, err := model.Find[models.HunterSession](client.Context(), sess.ID)
+	if err != nil || reloadedCleared.FocusContext != nil {
+		t.Fatalf("expected cleared focus_context persisted in DB, got %+v (err=%v)", reloadedCleared.FocusContext, err)
+	}
+
+	// Re-attach focus_context via PATCH and verify DB persistence.
+	reattached := client.WithToken(tokenOwner).
+		PatchJSON("/api/v1/hunter/sessions/"+itoa64(sess.ID), map[string]any{
+			"focus_context": map[string]any{
+				"kind":             "pipeline",
+				"pipeline_item_id": ownerPipe.ID,
+			},
+		}).
+		AssertOK().
+		JSON[struct {
+		Data models.HunterSession `json:"data"`
+	}]().Data
+	if reattached.FocusContext == nil || reattached.FocusContext.V.PipelineItemID != ownerPipe.ID {
+		t.Fatalf("expected PATCH focus_context to set pipeline_item_id=%d, got %+v", ownerPipe.ID, reattached.FocusContext)
+	}
+	reloadedSet, err := model.Find[models.HunterSession](client.Context(), sess.ID)
+	if err != nil || reloadedSet.FocusContext == nil || reloadedSet.FocusContext.V.PipelineItemID != ownerPipe.ID {
+		t.Fatalf("expected updated focus_context persisted in DB, got %+v (err=%v)", reloadedSet.FocusContext, err)
+	}
 }
 
 func itoa64(v int64) string {

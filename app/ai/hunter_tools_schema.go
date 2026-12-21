@@ -1,0 +1,508 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+func IsHunterReadTool(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "get_cv_profile", "list_tracked_jobs", "get_vacancy_detail", "score_ats_match":
+		return true
+	default:
+		return false
+	}
+}
+
+// NeedsToolExecutionRecovery returns true when a short, unstructured assistant message stops
+// without calling any tools while deferring work on the user's CV, tracker, or uploaded PDF.
+func NeedsToolExecutionRecovery(content string, hasAttachment bool) bool {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" || len([]rune(trimmed)) > 320 {
+		return false
+	}
+	if strings.Contains(trimmed, "?") || strings.Contains(trimmed, "```") ||
+		strings.Contains(trimmed, "\n|") || strings.Contains(trimmed, "\n- ") ||
+		strings.Contains(trimmed, "\n* ") || strings.HasPrefix(trimmed, "#") {
+		return false
+	}
+	if hasAttachment {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	deferralVerbs := []string{
+		"mari ", "sebentar", "akan saya", "langsung ", "tunggu",
+		"let me", "i'll ", "i will ", "going to ", "checking ",
+		"fetching ", "loading ", "pulling ", "akan ku",
+	}
+	targetNouns := []string{
+		"cv", "profil", "profile", "tracker", "pipeline", "lowongan",
+		"job", "role", "ats", "draft", "email", "detail", "data", "section",
+	}
+	hasVerb := false
+	for _, v := range deferralVerbs {
+		if strings.Contains(lower, v) {
+			hasVerb = true
+			break
+		}
+	}
+	if !hasVerb {
+		return false
+	}
+	for _, n := range targetNouns {
+		if strings.Contains(lower, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// LooksLikePrematureToolNarration keeps backward compatibility for callers checking narration deferrals.
+func LooksLikePrematureToolNarration(content string) bool {
+	return NeedsToolExecutionRecovery(content, false)
+}
+
+func looksLikeJSONObject(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "```")
+}
+
+func hasIntentCriteria(intent HunterIntent) bool {
+	return len(intent.Keywords) > 0 || intent.WorkplaceType != "" || intent.Category != "" || intent.Location != ""
+}
+
+func LooksLikeLegacyIntentJSON(raw string) bool {
+	return looksLikeJSONObject(raw)
+}
+
+func HasIntentCriteria(intent HunterIntent) bool {
+	return hasIntentCriteria(intent)
+}
+
+func ParseHunterIntentArgs(raw string) HunterIntent {
+	return parseHunterIntentJSON(raw)
+}
+
+func ParseHunterCVPatchArgs(raw string) (HunterCVPatch, error) {
+	return parseHunterCVPatchJSON(raw)
+}
+
+func ParseHunterListTrackedArgs(raw string) HunterListTrackedArgs {
+	var parsed HunterListTrackedArgs
+	_ = unmarshalCleanedJSON(raw, &parsed)
+	parsed.Query = trimToRunes(parsed.Query, 120)
+	parsed.Stage = strings.ToLower(strings.TrimSpace(parsed.Stage))
+	return parsed
+}
+
+func ParseHunterVacancyIDArgs(raw string) (HunterVacancyIDArgs, error) {
+	var parsed HunterVacancyIDArgs
+	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+		return HunterVacancyIDArgs{}, err
+	}
+	if parsed.VacancyID <= 0 {
+		return HunterVacancyIDArgs{}, ErrInvalidStructuredOutput
+	}
+	return parsed, nil
+}
+
+func ParseHunterTrackerAddArgs(raw string) (HunterTrackerAddArgs, error) {
+	var parsed HunterTrackerAddArgs
+	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+		return HunterTrackerAddArgs{}, err
+	}
+	if parsed.VacancyID <= 0 {
+		return HunterTrackerAddArgs{}, ErrInvalidStructuredOutput
+	}
+	parsed.Stage = strings.ToLower(strings.TrimSpace(parsed.Stage))
+	parsed.Note = trimToRunes(parsed.Note, 500)
+	return parsed, nil
+}
+
+func ParseHunterTrackerUpdateArgs(raw string) (HunterTrackerUpdateArgs, error) {
+	var parsed HunterTrackerUpdateArgs
+	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+		return HunterTrackerUpdateArgs{}, err
+	}
+	if parsed.PipelineItemID <= 0 {
+		return HunterTrackerUpdateArgs{}, ErrInvalidStructuredOutput
+	}
+	parsed.Stage = strings.ToLower(strings.TrimSpace(parsed.Stage))
+	parsed.Note = trimToRunes(parsed.Note, 500)
+	if parsed.EmailDraft != nil {
+		parsed.EmailDraft.To = trimToRunes(parsed.EmailDraft.To, 254)
+		parsed.EmailDraft.Subject = trimToRunes(parsed.EmailDraft.Subject, 200)
+		parsed.EmailDraft.Body = trimToRunes(parsed.EmailDraft.Body, 4000)
+	}
+	return parsed, nil
+}
+
+func ParseHunterTrackerRemoveArgs(raw string) (HunterTrackerRemoveArgs, error) {
+	var parsed HunterTrackerRemoveArgs
+	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+		return HunterTrackerRemoveArgs{}, err
+	}
+	if parsed.PipelineItemID <= 0 {
+		return HunterTrackerRemoveArgs{}, ErrInvalidStructuredOutput
+	}
+	return parsed, nil
+}
+
+func parseHunterCVPatchJSON(raw string) (HunterCVPatch, error) {
+	var patch HunterCVPatch
+	if err := unmarshalCleanedJSON(raw, &patch); err != nil {
+		return HunterCVPatch{}, err
+	}
+	normalizeHunterCVPatch(&patch)
+	return patch, nil
+}
+
+func unmarshalCleanedJSON(raw string, dst any) error {
+	trimmed := stripJSONCodeFence(raw)
+	if trimmed == "" {
+		return ErrInvalidStructuredOutput
+	}
+	return json.Unmarshal([]byte(trimmed), dst)
+}
+
+func stripJSONCodeFence(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "```") {
+		trimmed = strings.TrimPrefix(trimmed, "```json")
+		trimmed = strings.TrimPrefix(trimmed, "```")
+		trimmed = strings.TrimSuffix(trimmed, "```")
+		trimmed = strings.TrimSpace(trimmed)
+	}
+	return trimmed
+}
+
+func normalizeHunterCVPatch(p *HunterCVPatch) {
+	if strings.EqualFold(strings.TrimSpace(p.Mode), "replace") {
+		p.Mode = "replace"
+	} else {
+		p.Mode = "merge"
+	}
+	p.FullName = trimToRunes(p.FullName, 255)
+	p.Headline = trimToRunes(p.Headline, 255)
+	p.Summary = trimToRunes(p.Summary, 5000)
+	p.Location = trimToRunes(p.Location, 255)
+
+	if p.Preferences != nil {
+		p.Preferences.MinCompensation = trimToRunes(p.Preferences.MinCompensation, 120)
+		p.Preferences.SalaryCurrency = trimToRunes(p.Preferences.SalaryCurrency, 12)
+		p.Preferences.SalaryPeriod = trimToRunes(p.Preferences.SalaryPeriod, 20)
+	}
+
+	for i := range p.Experiences {
+		if strings.TrimSpace(p.Experiences[i].ID) == "" {
+			p.Experiences[i].ID = fmt.Sprintf("ai-exp-%d", i+1)
+		}
+		if p.Experiences[i].Highlights == nil {
+			p.Experiences[i].Highlights = []string{}
+		}
+	}
+	for i := range p.Projects {
+		if strings.TrimSpace(p.Projects[i].ID) == "" {
+			p.Projects[i].ID = fmt.Sprintf("ai-proj-%d", i+1)
+		}
+		if p.Projects[i].TechStack == nil {
+			p.Projects[i].TechStack = []string{}
+		}
+		if p.Projects[i].Highlights == nil {
+			p.Projects[i].Highlights = []string{}
+		}
+	}
+	for i := range p.Organizations {
+		if strings.TrimSpace(p.Organizations[i].ID) == "" {
+			p.Organizations[i].ID = fmt.Sprintf("ai-org-%d", i+1)
+		}
+		if p.Organizations[i].Highlights == nil {
+			p.Organizations[i].Highlights = []string{}
+		}
+	}
+	for i := range p.Education {
+		if strings.TrimSpace(p.Education[i].ID) == "" {
+			p.Education[i].ID = fmt.Sprintf("ai-edu-%d", i+1)
+		}
+		if p.Education[i].Highlights == nil {
+			p.Education[i].Highlights = []string{}
+		}
+	}
+	for i := range p.Certifications {
+		if strings.TrimSpace(p.Certifications[i].ID) == "" {
+			p.Certifications[i].ID = fmt.Sprintf("ai-cert-%d", i+1)
+		}
+	}
+}
+
+func buildHunterToolDefinitions() []map[string]any {
+	return []map[string]any{
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "get_cv_profile",
+				"description": "Load the candidate's full CV Studio dossier JSON (summary, experiences, projects, education, certifications, skills, contact, job preferences).",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"section": map[string]any{
+							"type":        "string",
+							"enum":        []string{"all", "experiences", "projects", "organizations", "education", "certifications", "skills", "contact", "preferences"},
+							"description": "Optional CV section to load (default: all).",
+						},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "list_tracked_jobs",
+				"description": "List or search job applications currently saved in the user's Tracker.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{"type": "string", "description": "Optional company, title, or note keyword filter."},
+						"stage": map[string]any{
+							"type": "string",
+							"enum": []string{"scouted", "shortlisted", "applied", "interviewing", "offered", "rejected", ""},
+						},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "get_vacancy_detail",
+				"description": "Fetch full details (requirements, description, tags, salary, URL) for a specific vacancy_id.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"vacancy_id"},
+					"properties": map[string]any{
+						"vacancy_id": map[string]any{"type": "integer"},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "score_ats_match",
+				"description": "Compute exact ATS match score, matched keywords, and missing keywords for a vacancy_id against the candidate's CV Studio profile.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"vacancy_id"},
+					"properties": map[string]any{
+						"vacancy_id": map[string]any{"type": "integer"},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "search_vacancies",
+				"description": "Search active job vacancies matching keywords across titles, companies, tags, requirements, and descriptions.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"keywords": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"description": "Up to 5 lowercase role, skill, or company search terms.",
+						},
+						"workplace_type": map[string]any{
+							"type": "string",
+							"enum": []string{"Remote", "Hybrid", "On-Site", ""},
+						},
+						"category": map[string]any{
+							"type": "string",
+							"enum": []string{"tech", "product", "design", "marketing", "sales", "finance", "operations", "general", ""},
+						},
+						"location": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "update_cv_profile",
+				"description": "Update the candidate's CV Studio profile or job preferences from an attached resume or prompt instructions.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"mode": map[string]any{
+							"type":        "string",
+							"enum":        []string{"merge", "replace"},
+							"description": "Default to merge to update provided scalar/contact fields and add or enrich entries without wiping omitted sections; use replace only when explicitly asked to overwrite entire sections.",
+						},
+						"full_name": map[string]any{"type": "string"},
+						"headline":  map[string]any{"type": "string"},
+						"summary":   map[string]any{"type": "string"},
+						"location":  map[string]any{"type": "string"},
+						"contact": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"email":     map[string]any{"type": "string"},
+								"phone":     map[string]any{"type": "string"},
+								"location":  map[string]any{"type": "string"},
+								"portfolio": map[string]any{"type": "string"},
+								"github":    map[string]any{"type": "string"},
+								"linkedin":  map[string]any{"type": "string"},
+							},
+						},
+						"preferences": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"target_roles":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								"min_compensation": map[string]any{"type": "string"},
+								"salary_currency":  map[string]any{"type": "string"},
+								"salary_period":    map[string]any{"type": "string"},
+								"work_models":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								"target_locations": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							},
+						},
+						"hard_skills": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"soft_skills": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"experiences": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"company", "role", "period"},
+								"properties": map[string]any{
+									"company":    map[string]any{"type": "string"},
+									"role":       map[string]any{"type": "string"},
+									"period":     map[string]any{"type": "string"},
+									"location":   map[string]any{"type": "string"},
+									"highlights": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								},
+							},
+						},
+						"projects": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"name"},
+								"properties": map[string]any{
+									"name":       map[string]any{"type": "string"},
+									"role":       map[string]any{"type": "string"},
+									"period":     map[string]any{"type": "string"},
+									"tech_stack": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+									"overview":   map[string]any{"type": "string"},
+									"highlights": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+									"url":        map[string]any{"type": "string"},
+								},
+							},
+						},
+						"organizations": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"organization", "role"},
+								"properties": map[string]any{
+									"organization": map[string]any{"type": "string"},
+									"role":         map[string]any{"type": "string"},
+									"period":       map[string]any{"type": "string"},
+									"description":  map[string]any{"type": "string"},
+									"highlights":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								},
+							},
+						},
+						"education": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"school", "degree"},
+								"properties": map[string]any{
+									"school":     map[string]any{"type": "string"},
+									"degree":     map[string]any{"type": "string"},
+									"field":      map[string]any{"type": "string"},
+									"year":       map[string]any{"type": "string"},
+									"gpa":        map[string]any{"type": "string"},
+									"highlights": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								},
+							},
+						},
+						"certifications": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"name", "issuer"},
+								"properties": map[string]any{
+									"name":           map[string]any{"type": "string"},
+									"issuer":         map[string]any{"type": "string"},
+									"issue_date":     map[string]any{"type": "string"},
+									"credential_url": map[string]any{"type": "string"},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "add_to_tracker",
+				"description": "Add a vacancy_id to the candidate's application Tracker or update its stage if already tracked.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"vacancy_id"},
+					"properties": map[string]any{
+						"vacancy_id": map[string]any{"type": "integer"},
+						"stage": map[string]any{
+							"type": "string",
+							"enum": []string{"scouted", "shortlisted", "applied", "interviewing", "offered", "rejected"},
+						},
+						"note": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "update_tracker_item",
+				"description": "Update an existing tracked application's stage, next interview date, note, or saved email_draft.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"pipeline_item_id"},
+					"properties": map[string]any{
+						"pipeline_item_id": map[string]any{"type": "integer"},
+						"stage": map[string]any{
+							"type": "string",
+							"enum": []string{"scouted", "shortlisted", "applied", "interviewing", "offered", "rejected"},
+						},
+						"next_interview_date": map[string]any{"type": "string"},
+						"note":                map[string]any{"type": "string"},
+						"email_draft": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"to":      map[string]any{"type": "string"},
+								"subject": map[string]any{"type": "string"},
+								"body":    map[string]any{"type": "string"},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "remove_from_tracker",
+				"description": "Remove an existing application entry from the candidate's Application Tracker by pipeline_item_id.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"pipeline_item_id"},
+					"properties": map[string]any{
+						"pipeline_item_id": map[string]any{"type": "integer"},
+					},
+				},
+			},
+		},
+	}
+}

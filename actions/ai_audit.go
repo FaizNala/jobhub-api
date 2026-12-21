@@ -219,7 +219,11 @@ func ExecuteCVAudit(ctx context.Context, user *models.User, vacancyID int64, raw
 
 	baseline := ats.ScoreMatch(profileToSnapshot(profile), vacancySnap)
 	contextBudget := ai.EffectiveContextTokens(pricing.MaxContextTokens, planContextTokens)
-	systemPrompt, userPrompt := ai.ShapeAuditPrompt(profile, vacancyPtr, baseline, contextBudget)
+	systemPrompt, userPrompt := ai.ShapeAuditPrompt(profile, vacancyPtr, ai.ATSBaseline{
+		Score:           baseline.Score,
+		MatchedKeywords: baseline.MatchedKeywords,
+		MissingKeywords: baseline.MissingKeywords,
+	}, contextBudget)
 	holdMicroUSD := ai.EstimateMaxCostMicroUSD(pricing, len(systemPrompt)+len(userPrompt))
 
 	var availMicro int64

@@ -13,6 +13,7 @@ func createHunterTables(ctx context.Context) error {
 		table.String("title").Default("New Hunt")
 		table.Text("last_snippet").Nullable()
 		table.Integer("jobs_found_count").Default(0)
+		table.JSONB("focus_context").Nullable()
 		table.Timestamps()
 
 		table.Index("user_id", "updated_at")
@@ -28,6 +29,7 @@ func createHunterTables(ctx context.Context) error {
 		table.JSONB("steps").Default("[]")
 		table.JSONB("jobs").Default("[]")
 		table.JSONB("suggested_prompts").Default("[]")
+		table.JSONB("context_meta").Nullable()
 		table.BigInteger("hold_id").Nullable()
 		table.String("model_used").Nullable()
 		table.BigInteger("prompt_tokens").Default(0)

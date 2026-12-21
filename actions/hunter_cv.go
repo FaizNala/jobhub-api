@@ -101,21 +101,26 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		return mode, summary
 	}
 
-	// Merge mode preserves existing fields and job preferences while filling gaps and appending unique items.
-	if strings.TrimSpace(dst.FullName) == "" && patch.FullName != "" {
+	// Merge mode updates provided scalar/contact fields and enriches matching entries without wiping omitted sections.
+	if patch.FullName != "" && patch.FullName != dst.FullName {
+		if strings.TrimSpace(dst.FullName) == "" {
+			addSummary("Added Name")
+		} else {
+			addSummary("Updated Name")
+		}
 		dst.FullName = patch.FullName
-		addSummary("Added Name")
 	}
-	if strings.TrimSpace(dst.Headline) == "" && patch.Headline != "" {
+	if patch.Headline != "" && patch.Headline != dst.Headline {
 		dst.Headline = patch.Headline
 		addSummary("Updated Headline")
 	}
-	if strings.TrimSpace(dst.Summary) == "" && patch.Summary != "" {
+	if patch.Summary != "" && patch.Summary != dst.Summary {
 		dst.Summary = patch.Summary
 		addSummary("Updated Summary")
 	}
-	if strings.TrimSpace(dst.Location) == "" && patch.Location != "" {
+	if patch.Location != "" && patch.Location != dst.Location {
 		dst.Location = patch.Location
+		addSummary("Updated Location")
 	}
 
 	if patch.Contact != nil {
@@ -123,22 +128,38 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		if dst.Contact != nil {
 			cur = dst.Contact.V
 		}
-		cur.Email = cmp.Or(strings.TrimSpace(cur.Email), strings.TrimSpace(patch.Contact.Email))
-		cur.Location = cmp.Or(strings.TrimSpace(cur.Location), strings.TrimSpace(patch.Contact.Location), dst.Location)
-		if cur.Phone == nil && patch.Contact.Phone != nil {
-			cur.Phone = patch.Contact.Phone
+		contactChanged := false
+		if nextEmail := strings.TrimSpace(patch.Contact.Email); nextEmail != "" && nextEmail != cur.Email {
+			cur.Email = nextEmail
+			contactChanged = true
 		}
-		if cur.Portfolio == nil && patch.Contact.Portfolio != nil {
-			cur.Portfolio = patch.Contact.Portfolio
+		if nextLoc := strings.TrimSpace(cmp.Or(patch.Contact.Location, patch.Location)); nextLoc != "" && nextLoc != cur.Location {
+			cur.Location = nextLoc
+			contactChanged = true
+		} else if strings.TrimSpace(cur.Location) == "" && strings.TrimSpace(dst.Location) != "" {
+			cur.Location = dst.Location
 		}
-		if cur.GitHub == nil && patch.Contact.GitHub != nil {
-			cur.GitHub = patch.Contact.GitHub
+		if nextPhone, ok := nonEmptyOptString(patch.Contact.Phone); ok && (cur.Phone == nil || *cur.Phone != nextPhone) {
+			cur.Phone = &nextPhone
+			contactChanged = true
 		}
-		if cur.LinkedIn == nil && patch.Contact.LinkedIn != nil {
-			cur.LinkedIn = patch.Contact.LinkedIn
+		if nextPort, ok := nonEmptyOptString(patch.Contact.Portfolio); ok && (cur.Portfolio == nil || *cur.Portfolio != nextPort) {
+			cur.Portfolio = &nextPort
+			contactChanged = true
+		}
+		if nextGitHub, ok := nonEmptyOptString(patch.Contact.GitHub); ok && (cur.GitHub == nil || *cur.GitHub != nextGitHub) {
+			cur.GitHub = &nextGitHub
+			contactChanged = true
+		}
+		if nextLinkedIn, ok := nonEmptyOptString(patch.Contact.LinkedIn); ok && (cur.LinkedIn == nil || *cur.LinkedIn != nextLinkedIn) {
+			cur.LinkedIn = &nextLinkedIn
+			contactChanged = true
 		}
 		wrapped := db.NewJSON(cur)
 		dst.Contact = &wrapped
+		if contactChanged {
+			addSummary("Updated Contact")
+		}
 	}
 	if patch.Preferences != nil {
 		cur := models.JobPreferences{}
@@ -163,50 +184,180 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		addSummary(fmt.Sprintf("+%d Skills", addedSkills))
 	}
 
-	nextExp := mergeUniqueByKey(dst.Experiences.V, patch.Experiences, func(x models.WorkExperience) string {
-		return strings.ToLower(strings.TrimSpace(x.Role) + "|" + strings.TrimSpace(x.Company))
-	})
-	if added := len(nextExp) - len(dst.Experiences.V); added > 0 {
-		addSummary(fmt.Sprintf("+%d Experiences", added))
-	}
+	nextExp, expAdded, expUpdated := upsertMergedItems(
+		dst.Experiences.V,
+		patch.Experiences,
+		func(x models.WorkExperience) string {
+			return strings.ToLower(strings.TrimSpace(x.Role) + "|" + strings.TrimSpace(x.Company))
+		},
+		enrichWorkExperience,
+	)
+	recordSectionSummary(addSummary, "Experiences", expAdded, expUpdated)
 	dst.Experiences = db.NewJSON(nextExp)
 
-	nextProj := mergeUniqueByKey(dst.Projects.V, patch.Projects, func(x models.ProjectItem) string {
-		return strings.ToLower(strings.TrimSpace(x.Name))
-	})
-	if added := len(nextProj) - len(dst.Projects.V); added > 0 {
-		addSummary(fmt.Sprintf("+%d Projects", added))
-	}
+	nextProj, projAdded, projUpdated := upsertMergedItems(
+		dst.Projects.V,
+		patch.Projects,
+		func(x models.ProjectItem) string {
+			return strings.ToLower(strings.TrimSpace(x.Name))
+		},
+		enrichProjectItem,
+	)
+	recordSectionSummary(addSummary, "Projects", projAdded, projUpdated)
 	dst.Projects = db.NewJSON(nextProj)
 
-	nextOrg := mergeUniqueByKey(dst.Organizations.V, patch.Organizations, func(x models.OrganizationItem) string {
-		return strings.ToLower(strings.TrimSpace(x.Organization) + "|" + strings.TrimSpace(x.Role))
-	})
-	if added := len(nextOrg) - len(dst.Organizations.V); added > 0 {
-		addSummary(fmt.Sprintf("+%d Organizations", added))
-	}
+	nextOrg, orgAdded, orgUpdated := upsertMergedItems(
+		dst.Organizations.V,
+		patch.Organizations,
+		func(x models.OrganizationItem) string {
+			return strings.ToLower(strings.TrimSpace(x.Organization) + "|" + strings.TrimSpace(x.Role))
+		},
+		enrichOrganizationItem,
+	)
+	recordSectionSummary(addSummary, "Organizations", orgAdded, orgUpdated)
 	dst.Organizations = db.NewJSON(nextOrg)
 
-	nextEdu := mergeUniqueByKey(dst.Education.V, patch.Education, func(x models.EducationItem) string {
-		return strings.ToLower(strings.TrimSpace(x.School) + "|" + strings.TrimSpace(x.Degree))
-	})
-	if added := len(nextEdu) - len(dst.Education.V); added > 0 {
-		addSummary(fmt.Sprintf("+%d Education", added))
-	}
+	nextEdu, eduAdded, eduUpdated := upsertMergedItems(
+		dst.Education.V,
+		patch.Education,
+		func(x models.EducationItem) string {
+			return strings.ToLower(strings.TrimSpace(x.School) + "|" + strings.TrimSpace(x.Degree))
+		},
+		enrichEducationItem,
+	)
+	recordSectionSummary(addSummary, "Education", eduAdded, eduUpdated)
 	dst.Education = db.NewJSON(nextEdu)
 
-	nextCert := mergeUniqueByKey(dst.Certifications.V, patch.Certifications, func(x models.CertificationItem) string {
-		return strings.ToLower(strings.TrimSpace(x.Name) + "|" + strings.TrimSpace(x.Issuer))
-	})
-	if added := len(nextCert) - len(dst.Certifications.V); added > 0 {
-		addSummary(fmt.Sprintf("+%d Certifications", added))
-	}
+	nextCert, certAdded, certUpdated := upsertMergedItems(
+		dst.Certifications.V,
+		patch.Certifications,
+		func(x models.CertificationItem) string {
+			return strings.ToLower(strings.TrimSpace(x.Name) + "|" + strings.TrimSpace(x.Issuer))
+		},
+		enrichCertificationItem,
+	)
+	recordSectionSummary(addSummary, "Certifications", certAdded, certUpdated)
 	dst.Certifications = db.NewJSON(nextCert)
 
 	if len(summary) == 0 {
 		summary = []string{"Profile already up to date"}
 	}
 	return mode, summary
+}
+
+func nonEmptyOptString(ptr *string) (string, bool) {
+	if ptr == nil {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(*ptr)
+	return trimmed, trimmed != ""
+}
+
+func recordSectionSummary(add func(string), label string, added, updated int) {
+	if added > 0 {
+		add(fmt.Sprintf("+%d %s", added, label))
+	}
+	if updated > 0 {
+		add(fmt.Sprintf("Updated %s", label))
+	}
+}
+
+func enrichWorkExperience(dst *models.WorkExperience, inc models.WorkExperience) bool {
+	changed := false
+	if p := strings.TrimSpace(inc.Period); p != "" && p != dst.Period {
+		dst.Period = p
+		changed = true
+	}
+	if loc, ok := nonEmptyOptString(inc.Location); ok && (dst.Location == nil || *dst.Location != loc) {
+		dst.Location = &loc
+		changed = true
+	}
+	mergedHighlights := dedupeStrings(dst.Highlights, inc.Highlights)
+	if len(mergedHighlights) != len(dst.Highlights) {
+		dst.Highlights = mergedHighlights
+		changed = true
+	}
+	return changed
+}
+
+func enrichProjectItem(dst *models.ProjectItem, inc models.ProjectItem) bool {
+	changed := false
+	if r := strings.TrimSpace(inc.Role); r != "" && r != dst.Role {
+		dst.Role = r
+		changed = true
+	}
+	if p := strings.TrimSpace(inc.Period); p != "" && p != dst.Period {
+		dst.Period = p
+		changed = true
+	}
+	if ov, ok := nonEmptyOptString(inc.Overview); ok && (dst.Overview == nil || *dst.Overview != ov) {
+		dst.Overview = &ov
+		changed = true
+	}
+	if urlVal, ok := nonEmptyOptString(inc.URL); ok && (dst.URL == nil || *dst.URL != urlVal) {
+		dst.URL = &urlVal
+		changed = true
+	}
+	if mergedTech := dedupeStrings(dst.TechStack, inc.TechStack); len(mergedTech) != len(dst.TechStack) {
+		dst.TechStack = mergedTech
+		changed = true
+	}
+	if mergedHighlights := dedupeStrings(dst.Highlights, inc.Highlights); len(mergedHighlights) != len(dst.Highlights) {
+		dst.Highlights = mergedHighlights
+		changed = true
+	}
+	return changed
+}
+
+func enrichOrganizationItem(dst *models.OrganizationItem, inc models.OrganizationItem) bool {
+	changed := false
+	if p := strings.TrimSpace(inc.Period); p != "" && p != dst.Period {
+		dst.Period = p
+		changed = true
+	}
+	if d := strings.TrimSpace(inc.Description); d != "" && d != dst.Description {
+		dst.Description = d
+		changed = true
+	}
+	if merged := dedupeStrings(dst.Highlights, inc.Highlights); len(merged) != len(dst.Highlights) {
+		dst.Highlights = merged
+		changed = true
+	}
+	return changed
+}
+
+func enrichEducationItem(dst *models.EducationItem, inc models.EducationItem) bool {
+	changed := false
+	if f, ok := nonEmptyOptString(inc.Field); ok && (dst.Field == nil || *dst.Field != f) {
+		dst.Field = &f
+		changed = true
+	}
+	if y := strings.TrimSpace(inc.Year); y != "" && y != dst.Year {
+		dst.Year = y
+		changed = true
+	}
+	if g, ok := nonEmptyOptString(inc.GPA); ok && (dst.GPA == nil || *dst.GPA != g) {
+		dst.GPA = &g
+		changed = true
+	}
+	if merged := dedupeStrings(dst.Highlights, inc.Highlights); len(merged) != len(dst.Highlights) {
+		dst.Highlights = merged
+		changed = true
+	}
+	return changed
+}
+
+func enrichCertificationItem(dst *models.CertificationItem, inc models.CertificationItem) bool {
+	changed := false
+	if d := strings.TrimSpace(inc.IssueDate); d != "" && d != dst.IssueDate {
+		dst.IssueDate = d
+		changed = true
+	}
+	if u, ok := nonEmptyOptString(inc.CredentialURL); ok && (dst.CredentialURL == nil || *dst.CredentialURL != u) {
+		dst.CredentialURL = &u
+		changed = true
+	}
+	return changed
 }
 
 func applyHunterPreferencesPatch(cur models.JobPreferences, incoming *models.JobPreferences) models.JobPreferences {
@@ -257,23 +408,33 @@ func dedupeStrings(existing, incoming []string) []string {
 	return out
 }
 
-func mergeUniqueByKey[T any](existing, incoming []T, keyFn func(T) string) []T {
+func upsertMergedItems[T any](
+	existing, incoming []T,
+	keyFn func(T) string,
+	enrichFn func(*T, T) bool,
+) ([]T, int, int) {
 	out := make([]T, 0, len(existing)+len(incoming))
-	seen := make(map[string]struct{}, len(existing)+len(incoming))
+	indexByKey := make(map[string]int, len(existing)+len(incoming))
 	for _, item := range existing {
+		indexByKey[keyFn(item)] = len(out)
 		out = append(out, item)
-		seen[keyFn(item)] = struct{}{}
 	}
+
+	added, updated := 0, 0
 	for _, item := range incoming {
 		key := keyFn(item)
 		if key == "" || key == "|" {
 			continue
 		}
-		if _, ok := seen[key]; ok {
+		if idx, exists := indexByKey[key]; exists {
+			if enrichFn != nil && enrichFn(&out[idx], item) {
+				updated++
+			}
 			continue
 		}
-		seen[key] = struct{}{}
+		indexByKey[key] = len(out)
 		out = append(out, item)
+		added++
 	}
-	return out
+	return out, added, updated
 }

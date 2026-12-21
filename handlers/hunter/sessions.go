@@ -3,6 +3,7 @@ package hunter
 import (
 	"net/http"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
@@ -14,7 +15,13 @@ import (
 var _ = system.ErrorResponse{}
 
 type CreateSessionInput struct {
-	Title string `json:"title"`
+	Title        string                     `json:"title"`
+	FocusContext *models.HunterSessionFocus `json:"focus_context,omitempty"`
+}
+
+type UpdateSessionInput struct {
+	FocusContext *models.HunterSessionFocus `json:"focus_context"`
+	ClearFocus   bool                       `json:"clear_focus"`
 }
 
 type SessionsResponse struct {
@@ -65,20 +72,59 @@ func StoreSession(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	session, err := actions.CreateHunterSession(r, user, input.Title)
+	session, err := actions.CreateHunterSessionWithFocus(r, user, input.Title, input.FocusContext)
 	if err != nil {
 		return web.Fail(err)
 	}
 	return web.JSON(map[string]any{"data": session}).WithStatus(http.StatusCreated)
 }
 
-func loadOwnedSession(r *web.Request, user *models.User) (*models.HunterSession, *web.Response) {
+// UpdateSession persists updated focus_context metadata on an owned Hunter session.
+//
+//	@Summary	Update Hunter session focus
+//	@Tags		Hunter Agent
+//	@Security	BearerAuth
+//	@Accept		json
+//	@Produce	json
+//	@Param		session	path		int					true	"Session ID"
+//	@Param		payload	body		UpdateSessionInput	true	"Focus context update"
+//	@Success	200		{object}	SessionResponse
+//	@Failure	401		{object}	system.ErrorResponse
+//	@Failure	404		{object}	system.ErrorResponse
+//	@Router		/v1/hunter/sessions/{session} [patch]
+func UpdateSession(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	session, failResp := authorizeOwnedSession(r, models.UpdateHunterSession)
+	if failResp != nil {
+		return failResp
+	}
+
+	input, err := r.Validate[UpdateSessionInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	nextFocus := input.FocusContext
+	if input.ClearFocus {
+		nextFocus = nil
+	}
+	updated, err := actions.UpdateHunterSessionFocus(r, user, session.ID, nextFocus)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"data": updated})
+}
+
+func authorizeOwnedSession(
+	r *web.Request,
+	ability func(*models.HunterSession) auth.Ability[models.User],
+) (*models.HunterSession, *web.Response) {
 	session, err := model.FromRoute[models.HunterSession](r, "session")
 	if err != nil {
 		return nil, web.Fail(err)
 	}
-	if session.UserID != user.ID {
-		return nil, web.Abort(http.StatusNotFound)
+	if err := auth.Authorize(r, ability(&session)); err != nil {
+		return nil, web.Fail(err)
 	}
 	return &session, nil
 }
@@ -95,7 +141,7 @@ func loadOwnedSession(r *web.Request, user *models.User) (*models.HunterSession,
 //	@Router		/v1/hunter/sessions/{session} [delete]
 func DestroySession(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
-	session, failResp := loadOwnedSession(r, user)
+	session, failResp := authorizeOwnedSession(r, models.DeleteHunterSession)
 	if failResp != nil {
 		return failResp
 	}
@@ -119,7 +165,7 @@ func DestroySession(r *web.Request) *web.Response {
 //	@Router		/v1/hunter/sessions/{session}/messages [get]
 func IndexMessages(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
-	session, failResp := loadOwnedSession(r, user)
+	session, failResp := authorizeOwnedSession(r, models.ViewHunterSession)
 	if failResp != nil {
 		return failResp
 	}
@@ -143,7 +189,7 @@ func IndexMessages(r *web.Request) *web.Response {
 //	@Router		/v1/hunter/sessions/{session}/messages [delete]
 func ClearMessages(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
-	session, failResp := loadOwnedSession(r, user)
+	session, failResp := authorizeOwnedSession(r, models.UpdateHunterSession)
 	if failResp != nil {
 		return failResp
 	}
