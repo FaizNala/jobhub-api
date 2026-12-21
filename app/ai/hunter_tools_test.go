@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.laravel.com/db"
+
 	"app/models"
 )
 
@@ -29,12 +31,7 @@ func TestBuildHunterPlanPayloadIncludesOpenRouterFileParser(t *testing.T) {
 
 func TestDecodeHunterPlanResponseParsesParallelToolCallsAndFallbackJSON(t *testing.T) {
 	var resp openAIToolChatResponse
-	resp.Choices = append(resp.Choices, struct {
-		Message struct {
-			Content   string           `json:"content"`
-			ToolCalls []openAIToolCall `json:"tool_calls"`
-		} `json:"message"`
-	}{})
+	resp.Choices = append(resp.Choices, openAIToolChoice{})
 	resp.Choices[0].Message.ToolCalls = []openAIToolCall{
 		{
 			ID:   "call_cv_1",
@@ -72,12 +69,7 @@ func TestDecodeHunterPlanResponseParsesParallelToolCallsAndFallbackJSON(t *testi
 	}
 
 	var legacyResp openAIToolChatResponse
-	legacyResp.Choices = append(legacyResp.Choices, struct {
-		Message struct {
-			Content   string           `json:"content"`
-			ToolCalls []openAIToolCall `json:"tool_calls"`
-		} `json:"message"`
-	}{})
+	legacyResp.Choices = append(legacyResp.Choices, openAIToolChoice{})
 	legacyResp.Choices[0].Message.Content = `{"keywords":["Go"],"workplace_type":"Remote","category":"tech","location":""}`
 
 	legacyPlan, err := decodeHunterPlanResponse(legacyResp, "openai/gpt-4o-mini")
@@ -99,6 +91,7 @@ func TestBuildHunterPlanMessagesIncludesFocusAndEcosystemTools(t *testing.T) {
 		`"score_ats_match"`,
 		`"add_to_tracker"`,
 		`"update_tracker_item"`,
+		`"remove_from_tracker"`,
 	} {
 		if !strings.Contains(defs, toolName) {
 			t.Fatalf("expected tool definition %s in %s", toolName, defs)
@@ -174,5 +167,217 @@ func TestShapeHunterMessagesWithActionsSearchExecutedFlag(t *testing.T) {
 	searchUser := searchMsgs[len(searchMsgs)-1]["content"]
 	if !strings.Contains(searchUser, "<matched_vacancies>") {
 		t.Fatalf("expected <matched_vacancies> when searchExecuted=true, got %q", searchUser)
+	}
+}
+
+func TestBuildHunterPlanMessagesExtractsPDFFor9RouterAndPreservesHistoryVacancyIDs(t *testing.T) {
+	pdfBytes := buildMinimalTestPDF("BT /F1 12 Tf 72 720 Td (Faiz Nala Senior Product Manager Jakarta) Tj ET")
+	attachment := &HunterAttachment{Name: "faiz-cv.pdf", Data: pdfBytes}
+	history := []models.HunterMessage{
+		{Role: models.HunterRoleAgent, Content: seededWelcomeContent},
+		{Role: models.HunterRoleUser, Content: "Carikan lowongan product di Jakarta"},
+		{
+			Role:    models.HunterRoleAgent,
+			Content: "Ada 1 lowongan relevan.",
+			Jobs: db.NewJSON([]models.Vacancy{
+				{ID: 77, Title: "Product Manager", Company: "KirimPay", WorkplaceType: models.WorkplaceHybrid},
+			}),
+		},
+	}
+	profile := &models.CandidateProfile{
+		FullName:   "Faiz Nala",
+		Location:   "Indonesia",
+		HardSkills: db.NewJSON([]string{"Product Strategy", "SQL"}),
+	}
+
+	msgs := BuildHunterPlanMessagesForGateway("http://localhost:20128/v1", history, profile, "Baca PDF ini lalu cek lowongan #77", nil, attachment)
+	rawBytes, _ := json.Marshal(msgs)
+	raw := string(rawBytes)
+	userContent, _ := msgs[len(msgs)-1]["content"].(string)
+
+	if strings.Contains(raw, seededWelcomeContent) {
+		t.Fatalf("expected seeded welcome boilerplate skipped from planner history, got %s", raw)
+	}
+	if !strings.Contains(raw, "[Shown vacancies: #77 Product Manager @ KirimPay (Hybrid)]") {
+		t.Fatalf("expected shown vacancy metadata injected in history, got %s", raw)
+	}
+	if !strings.Contains(userContent, "SectionCounts: experiences=0") {
+		t.Fatalf("expected section counts in <candidate_context>, got %s", userContent)
+	}
+	if !strings.Contains(userContent, `<attached_pdf filename="faiz-cv.pdf">`) || !strings.Contains(userContent, "Faiz Nala Senior Product Manager Jakarta") {
+		t.Fatalf("expected extracted PDF text in prompt for non-OpenRouter gateway, got %s", userContent)
+	}
+	if strings.Contains(raw, "data:application/pdf;base64,") {
+		t.Fatalf("did not expect base64 PDF fallback when text extracted cleanly, got %s", raw)
+	}
+
+	payload := buildHunterToolPayload("http://localhost:20128/v1", models.AIModelPricing{ModelID: "9r-combo"}, msgs, true, "auto", true)
+	if maxTok, ok := payload["max_tokens"].(int); !ok || maxTok < 2400 {
+		t.Fatalf("expected expanded max_tokens >= 2400, got %v", payload["max_tokens"])
+	}
+	reqPayload := buildHunterToolPayload("http://localhost:20128/v1", models.AIModelPricing{ModelID: "9r-combo"}, msgs, false, "required", true)
+	if reqPayload["tool_choice"] != "required" {
+		t.Fatalf("expected tool_choice=required when requested, got %v", reqPayload["tool_choice"])
+	}
+	if followups := BuildSuggestedFollowups(nil, false); len(followups) != 0 {
+		t.Fatalf("expected empty followups on plain Q&A without vacancies or CV update, got %+v", followups)
+	}
+	if cvFollowups := BuildSuggestedFollowups(nil, true); len(cvFollowups) == 0 {
+		t.Fatal("expected CV followups when cvUpdated=true")
+	}
+}
+
+func TestHunterContextIncludesFullCVTrackedJobsAndNarrationDetection(t *testing.T) {
+	contact := db.NewJSON(models.ContactInfo{
+		Email: "faiz@example.com",
+	})
+	phone := "+6285791363750"
+	linkedin := "linkedin.com/in/faiz"
+	expLoc := "Jakarta"
+	eduField := "Civil Engineering"
+	eduGPA := "3.82"
+	contact.V.Phone = &phone
+	contact.V.LinkedIn = &linkedin
+
+	profile := &models.CandidateProfile{
+		FullName: "Faiz Nala",
+		Headline: "Senior Project Lead",
+		Summary:  "Experienced hyperscale data centre and fintech project leader.",
+		Location: "Jakarta",
+		Contact:  &contact,
+		HardSkills: db.NewJSON([]string{
+			"Project Management",
+			"Python",
+		}),
+		Experiences: db.NewJSON([]models.WorkExperience{
+			{
+				Company:    "Global Real Estate Group",
+				Role:       "Senior Project Lead",
+				Period:     "2021-Present",
+				Location:   &expLoc,
+				Highlights: []string{"Led 40MW hyperscale delivery across 6 squads"},
+			},
+		}),
+		Projects: db.NewJSON([]models.ProjectItem{
+			{
+				Name:       "FinOps Dashboard",
+				Role:       "Lead Engineer",
+				Period:     "2023",
+				TechStack:  []string{"Go", "React"},
+				Highlights: []string{"Reduced cloud spend by 22%"},
+			},
+		}),
+		Education: db.NewJSON([]models.EducationItem{
+			{School: "ITB", Degree: "B.Eng", Field: &eduField, Year: "2020", GPA: &eduGPA},
+		}),
+		Certifications: db.NewJSON([]models.CertificationItem{
+			{Name: "PMP", Issuer: "PMI", IssueDate: "2023"},
+		}),
+	}
+
+	vac := &models.Vacancy{
+		ID:            99,
+		Title:         "Technical Project Manager",
+		Company:       "CloudCore",
+		Location:      "Jakarta",
+		WorkplaceType: models.WorkplaceHybrid,
+		Requirements:  db.NewJSON([]string{"Project Management", "Python", "Kubernetes"}),
+	}
+	scoreVal := 75
+	atsMatch := &ATSBaseline{
+		Score:           75,
+		MatchedKeywords: []string{"Project Management", "Python"},
+		MissingKeywords: []string{"Kubernetes"},
+	}
+	focus := &HunterFocusContext{
+		PipelineItem: &models.PipelineItem{
+			ID:        14,
+			VacancyID: 99,
+			Stage:     models.StageShortlisted,
+			ATSScore:  &scoreVal,
+			Vacancy:   vac,
+		},
+		ATSMatch: atsMatch,
+		TrackedJobs: []models.PipelineItem{
+			{ID: 14, VacancyID: 99, Stage: models.StageShortlisted, ATSScore: &scoreVal, Vacancy: vac},
+		},
+	}
+
+	msgs := BuildHunterPlanMessagesForGateway("http://localhost:20128/v1", nil, profile, "Update ke bahasa Inggris dan cek kecocokan role ini", focus, nil)
+	userContent, _ := msgs[len(msgs)-1]["content"].(string)
+
+	for _, expected := range []string{
+		"Led 40MW hyperscale delivery across 6 squads",
+		"FinOps Dashboard",
+		"ITB",
+		"PMP (PMI",
+		"linkedin=linkedin.com/in/faiz",
+		"ats_score: 75",
+		"missing_keywords: Kubernetes",
+		"<tracked_jobs>",
+		"pipeline_item_id=14",
+	} {
+		if !strings.Contains(userContent, expected) {
+			t.Fatalf("expected %q inside context prompt, got:\n%s", expected, userContent)
+		}
+	}
+
+	tools := buildHunterToolDefinitions()
+	var getCVProps map[string]any
+	for _, tool := range tools {
+		fn, _ := tool["function"].(map[string]any)
+		if fn["name"] == "get_cv_profile" {
+			params, _ := fn["parameters"].(map[string]any)
+			getCVProps, _ = params["properties"].(map[string]any)
+		}
+	}
+	if len(getCVProps) == 0 {
+		t.Fatal("expected non-empty properties schema on get_cv_profile")
+	}
+
+	if !NeedsToolExecutionRecovery("Baik, saya akan memperbarui CV Anda. Mari saya ambil profil lengkapmu terlebih dahulu.", false) {
+		t.Fatal("expected narration promise to be detected")
+	}
+	if !NeedsToolExecutionRecovery("File diterima.", true) {
+		t.Fatal("expected short attachment acknowledgment without tool calls to trigger recovery")
+	}
+	if NeedsToolExecutionRecovery("# Ringkasan CV\n| Aspek | Status |\n|---|---|\n| Headline | Baik |", false) {
+		t.Fatal("did not expect full markdown table response to trigger narration detection")
+	}
+	if NeedsToolExecutionRecovery("Mau saya buatkan versi lengkap CV bahasa Inggris sekarang?", false) {
+		t.Fatal("did not expect clarifying question to trigger recovery")
+	}
+
+	ctxJSON := db.NewJSON(models.HunterMessageContext{
+		AttachmentName: "cv-2026.pdf",
+		Focus:          &models.HunterSessionFocus{Kind: "pipeline", PipelineItemID: 14, VacancyID: 99, Label: "Technical Project Manager @ CloudCore"},
+	})
+	metaHistory := []models.HunterMessage{{
+		Role:        models.HunterRoleUser,
+		Content:     "Cek kecocokanku",
+		ContextMeta: &ctxJSON,
+	}}
+	metaMsgs := BuildHunterPlanMessagesForGateway("http://localhost:20128/v1", metaHistory, profile, "Buatkan draft email", focus, nil)
+	metaBytes, _ := json.Marshal(metaMsgs)
+	if !strings.Contains(string(metaBytes), "cv-2026.pdf") || !strings.Contains(string(metaBytes), "pipeline_item_id=14") {
+		t.Fatalf("expected ContextMeta serialized into LLM history, got %s", string(metaBytes))
+	}
+
+	sse := "data: {\"choices\":[{\"delta\":{\"content\":\"Mari saya ambil profil lengkapmu dulu.\"},\"finish_reason\":null}]}\n\n" +
+		"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"update_cv_profile\",\"arguments\":\"{\\\"headline\\\":\\\"Lead\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+		"data: [DONE]\n\n"
+	var streamed strings.Builder
+	turn, err := consumeHunterSSEStream(strings.NewReader(sse), "test-model", true, func(delta string) error {
+		streamed.WriteString(delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("consumeHunterSSEStream error: %v", err)
+	}
+	if streamed.Len() != 0 {
+		t.Fatalf("expected short preamble suppressed when tool call followed, got %q", streamed.String())
+	}
+	if len(turn.ToolCalls) != 1 || turn.ToolCalls[0].Name != "update_cv_profile" {
+		t.Fatalf("expected tool call extracted after buffered preamble, got %+v", turn.ToolCalls)
 	}
 }

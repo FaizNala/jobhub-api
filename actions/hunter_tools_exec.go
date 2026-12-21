@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/app/ai"
@@ -157,6 +158,7 @@ func executeOneHunterToolCall(
 			return "", saveErr
 		}
 		prep.Profile = savedProfile
+		refreshPersistedPipelineScores(ctx, prep.User, savedProfile)
 		state.cvUpdated = true
 		state.cvUpdateSummary = fmt.Sprintf("Mode: %s | Changes: %s", appliedMode, strings.Join(summaryItems, ", "))
 		state.mutated["cv"] = true
@@ -185,12 +187,15 @@ func executeOneHunterToolCall(
 		compact := make([]map[string]any, 0, len(state.vacancies))
 		for _, v := range state.vacancies {
 			compact = append(compact, map[string]any{
-				"vacancy_id":     v.ID,
-				"title":          v.Title,
-				"company":        v.Company,
-				"location":       v.Location,
-				"workplace_type": v.WorkplaceType,
-				"salary":         v.Salary,
+				"vacancy_id":      v.ID,
+				"title":           v.Title,
+				"company":         v.Company,
+				"location":        v.Location,
+				"workplace_type":  v.WorkplaceType,
+				"employment_type": v.EmploymentType,
+				"salary":          v.Salary,
+				"tags":            limitToolStrings(v.Tags.V, 6),
+				"requirements":    limitToolStrings(v.Requirements.V, 5),
 			})
 		}
 		return marshalToolResult(map[string]any{"vacancies": compact, "count": len(compact)}), nil
@@ -289,6 +294,38 @@ func executeOneHunterToolCall(
 			"stage":            item.Stage,
 			"has_email_draft":  item.EmailDraft != nil,
 			"changes":          summaryItems,
+		}), nil
+
+	case "remove_from_tracker":
+		args, parseErr := ai.ParseHunterTrackerRemoveArgs(tc.Arguments)
+		if parseErr != nil {
+			return marshalToolError("pipeline_item_id is required"), nil
+		}
+		item, err := model.Query[models.PipelineItem]().
+			WhereEq("id", args.PipelineItemID).
+			WhereEq("user_id", prep.User.ID).
+			With("vacancy").
+			First(ctx)
+		if err != nil {
+			return marshalToolError("pipeline item not found"), nil
+		}
+		stepID := fmt.Sprintf("step-tracker-remove-%d", item.ID)
+		if err := pushStep(stepID, "Removing role from Application Tracker", models.HunterStepRunning, nil); err != nil {
+			return "", err
+		}
+		titleDesc := describePipelineTitle(&item)
+		if delErr := model.Delete(ctx, &item); delErr != nil {
+			return marshalToolError("unable to remove tracker item"), nil
+		}
+		state.mutated["pipeline"] = true
+		state.actionSummaries = append(state.actionSummaries, fmt.Sprintf("Tracker removed: %s (pipeline_item_id=%d)", titleDesc, item.ID))
+		if err := pushStep(stepID, "Removed from Application Tracker", models.HunterStepCompleted, nil); err != nil {
+			return "", err
+		}
+		return marshalToolResult(map[string]any{
+			"ok":               true,
+			"removed":          true,
+			"pipeline_item_id": item.ID,
 		}), nil
 
 	default:
@@ -489,6 +526,37 @@ func marshalToolResult(v any) string {
 		return `{}`
 	}
 	return string(b)
+}
+
+func refreshPersistedPipelineScores(ctx context.Context, user *models.User, profile *models.CandidateProfile) {
+	if user == nil || profile == nil {
+		return
+	}
+	items, err := model.Query[models.PipelineItem]().
+		WhereEq("user_id", user.ID).
+		With("vacancy").
+		Limit(40).
+		Get(ctx)
+	if err != nil || len(items) == 0 {
+		return
+	}
+	candidate := profileToSnapshot(profile)
+	for i := range items {
+		if items[i].Vacancy == nil {
+			continue
+		}
+		score := ats.ScoreMatch(candidate, vacancyToSnapshot(items[i].Vacancy)).Score
+		if items[i].ATSScore == nil || *items[i].ATSScore != score {
+			_ = model.Update(ctx, &items[i], db.Values{"ats_score": score})
+		}
+	}
+}
+
+func limitToolStrings(items []string, limit int) []string {
+	if len(items) <= limit {
+		return items
+	}
+	return items[:limit]
 }
 
 func marshalToolError(msg string) string {

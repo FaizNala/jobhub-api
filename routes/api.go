@@ -93,6 +93,7 @@ func API(route *routing.Router, cfg *config.Config) {
 	protected.Prefix("/hunter").Group(func(route *routing.Router) {
 		route.Get("/sessions", hunter.IndexSessions).Name("hunter.sessions.index")
 		route.Post("/sessions", hunter.StoreSession).Name("hunter.sessions.store")
+		route.Patch("/sessions/{session}", hunter.UpdateSession).Name("hunter.sessions.update")
 		route.Delete("/sessions/{session}", hunter.DestroySession).Name("hunter.sessions.destroy")
 		route.Get("/sessions/{session}/messages", hunter.IndexMessages).Name("hunter.messages.index")
 		route.Delete("/sessions/{session}/messages", hunter.ClearMessages).Name("hunter.messages.clear")
