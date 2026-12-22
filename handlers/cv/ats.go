@@ -14,6 +14,7 @@ import (
 type CalculateInput struct {
 	VacancyID          int64    `json:"vacancy_id"`
 	JobID              int64    `json:"job_id"`
+	CVDocumentID       int64    `json:"cv_document_id"`
 	TargetRequirements []string `json:"target_requirements"`
 }
 
@@ -50,7 +51,7 @@ func ScoreATS(r *web.Request) *web.Response {
 		return web.Invalid("job_id", "Either job_id or target_requirements is required.")
 	}
 
-	result, err := actions.CalculateATSForUser(r, user, vacancyID, form.TargetRequirements)
+	result, err := actions.CalculateATSForDocument(r, user, vacancyID, form.CVDocumentID, form.TargetRequirements)
 	if err != nil {
 		return web.Fail(err)
 	}

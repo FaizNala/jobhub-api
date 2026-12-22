@@ -52,6 +52,14 @@ func ReserveCredits(ctx context.Context, input ReserveInput) (*models.CreditHold
 			return err
 		}
 
+		// Inline-expire overdue holds before checking available balance or unique active-hold constraints.
+		now := date.Now(ctx).UTC()
+		if expiredHeld, expErr := expireOverdueUserHoldsTx(ctx, &wallet, now); expErr != nil {
+			return expErr
+		} else if expiredHeld > 0 {
+			wallet.ReservedMicroUSD = max(0, wallet.ReservedMicroUSD-expiredHeld)
+		}
+
 		if wallet.AvailableMicroUSD() < input.AmountMicroUSD {
 			return ErrInsufficientCredits
 		}
@@ -70,7 +78,7 @@ func ReserveCredits(ctx context.Context, input ReserveInput) (*models.CreditHold
 			ReferenceID:   input.ReferenceID,
 			HeldMicroUSD:  input.AmountMicroUSD,
 			Status:        models.HoldStatusHeld,
-			ExpiresAt:     date.Now(ctx).UTC().Add(ttl),
+			ExpiresAt:     now.Add(ttl),
 		}
 		if createErr := model.Create(ctx, &hold); createErr != nil {
 			return fmt.Errorf("create credit hold: %w", createErr)
@@ -196,6 +204,72 @@ func RefundHold(ctx context.Context, holdID int64, targetStatus string) (*models
 	}
 
 	return &hold, nil
+}
+
+func ExpandHold(ctx context.Context, holdID int64, deltaMicroUSD int64) (*models.CreditHold, error) {
+	if deltaMicroUSD <= 0 {
+		return nil, ErrInvalidAmount
+	}
+
+	var hold models.CreditHold
+	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
+		var err error
+		hold, err = lockHoldByID(ctx, holdID)
+		if err != nil {
+			return err
+		}
+		if hold.Status != models.HoldStatusHeld {
+			return ErrHoldNotPending
+		}
+
+		wallet, err := lockWalletByID(ctx, hold.WalletID)
+		if err != nil {
+			return err
+		}
+		if wallet.AvailableMicroUSD() < deltaMicroUSD {
+			return ErrInsufficientCredits
+		}
+
+		nextReserved := wallet.ReservedMicroUSD + deltaMicroUSD
+		nextHeld := hold.HeldMicroUSD + deltaMicroUSD
+		if updErr := model.Update(ctx, &wallet, db.Values{
+			"reserved_micro_usd": nextReserved,
+		}); updErr != nil {
+			return fmt.Errorf("expand wallet reserve: %w", updErr)
+		}
+		if updErr := model.Update(ctx, &hold, db.Values{
+			"held_micro_usd": nextHeld,
+		}); updErr != nil {
+			return fmt.Errorf("expand credit hold: %w", updErr)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &hold, nil
+}
+
+func expireOverdueUserHoldsTx(ctx context.Context, wallet *models.CreditWallet, now time.Time) (int64, error) {
+	overdue, err := model.Query[models.CreditHold]().
+		WhereEq("user_id", wallet.UserID).
+		WhereEq("status", models.HoldStatusHeld).
+		Where("expires_at", "<", now).
+		LockForUpdate().
+		Get(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("lookup overdue user holds: %w", err)
+	}
+	var released int64
+	for i := range overdue {
+		if updErr := model.Update(ctx, &overdue[i], db.Values{
+			"status": models.HoldStatusExpired,
+		}); updErr != nil {
+			return released, fmt.Errorf("expire overdue hold %d: %w", overdue[i].ID, updErr)
+		}
+		released += overdue[i].HeldMicroUSD
+	}
+	return released, nil
 }
 
 func lockWalletByUser(ctx context.Context, userID int64) (models.CreditWallet, error) {

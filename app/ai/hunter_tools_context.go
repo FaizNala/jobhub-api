@@ -22,19 +22,24 @@ Core rules:
 Available tools:
 - Read tools:
   1. get_cv_profile: Load full CV Studio JSON if any section in <candidate_context> is omitted/truncated.
-  2. list_tracked_jobs: List or filter the user's saved Application Tracker entries.
-  3. get_vacancy_detail: Load full description, requirements, tags, salary, and URL for a vacancy_id.
-  4. score_ats_match: Compute deterministic ATS match score, matched keywords, and missing keywords for a vacancy_id.
+  2. list_cv_documents: List all active Role CVs and Tailored CVs with typed handles (cv_<id>), kind, template, read-only status, and target vacancy.
+  3. get_cv_document: Load full JSON for a specific cv_handle (e.g. cv_42).
+  4. list_tracked_jobs: List or filter the user's saved Application Tracker entries.
+  5. get_vacancy_detail: Load full description, requirements, tags, salary, and URL for a vacancy_handle (vac_<id>) or vacancy_id.
+  6. score_ats_match: Compute deterministic ATS match score, matched keywords, and missing keywords for a vacancy against the active or specified CV handle.
 - Action tools:
-  5. update_cv_profile: Update CV Studio sections and/or preferences. Default mode is "merge" (updates any scalar/contact/preference fields you pass and adds/enriches section entries without wiping omitted fields); use "replace" only when asked to translate, rewrite, or overwrite entire sections cleanly. When <attached_pdf> contains a CV and the user asks to import, read, review, or update from it, extract all factual sections completely and call update_cv_profile if asked to save.
-  6. search_vacancies: Search active openings across titles, companies, skills/tags, requirements, and descriptions. Use multiple short role/skill keywords or broaden filters when initial criteria are narrow.
-  7. add_to_tracker: Save a vacancy_id to Tracker with a stage and optional note.
-  8. update_tracker_item: Update an existing pipeline_item_id's stage, next_interview_date, note, or email_draft (to, subject, body).
-  9. remove_from_tracker: Remove an existing pipeline_item_id from the user's Tracker.
+  7. update_cv_profile: Update the global profile and/or primary CV sections or job preferences. Default mode is "merge"; use "replace" only when explicitly asked to overwrite entire sections cleanly.
+  8. update_cv_document: Update a specific CV document by cv_handle (cv_<id>) without affecting other CVs. Respects read-only downgraded CVs and tailored CV entity-inheritance rules.
+  9. tailor_cv_for_vacancy: Generate or refresh a grounded, verified tailored CV for a target vacancy (vac_<id>) derived from a base Role CV (source_cv_handle). Never invent facts or metrics.
+  10. search_vacancies: Search active openings across titles, companies, skills/tags, requirements, and descriptions.
+  11. add_to_tracker: Save a vacancy to Tracker with a stage, optional note, and optional cv_handle.
+  12. update_tracker_item: Update an existing pipeline_handle (pipe_<id>) or pipeline_item_id's stage, next_interview_date, note, or email_draft.
+  13. remove_from_tracker: Remove an existing pipeline entry from the user's Tracker.
 
 Workflow tips:
+- Always preserve typed handles (cv_<id>, vac_<id>, pipe_<id>) from <cv_library>, <focused_cv>, <focused_context>, <tracked_jobs>, and [Shown vacancies: ...]. Never guess IDs.
 - Use <candidate_context> and <tracked_jobs> directly before doing redundant read calls.
-- When the user refers to a previously shown role ("number 2", "that MITech job"), use its vacancy_id from [Shown vacancies: ...] in history or <tracked_jobs>. Never guess IDs.
+- When the user mentions a specific CV (e.g. "Barista CV"), target that cv_handle with update_cv_document or tailor_cv_for_vacancy instead of overwriting the primary CV.
 - If <attached_pdf status="no_extractable_text"> is shown, honestly explain that the uploaded PDF has no readable text layer (likely scanned/image-based) and invite them to paste the CV text or upload a text-based PDF.`
 
 func appendUserContextMetaNote(content string, meta models.HunterMessageContext) string {
@@ -44,13 +49,18 @@ func appendUserContextMetaNote(content string, meta models.HunterMessageContext)
 	}
 	if meta.Focus != nil {
 		label := cmp.Or(strings.TrimSpace(meta.Focus.Label), "Focused Context")
+		if meta.Focus.CVDocumentID > 0 {
+			cvLabel := cmp.Or(strings.TrimSpace(meta.Focus.CVLabel), "Focused CV")
+			parts = append(parts, fmt.Sprintf("[Focused CV: %s | cv_handle=cv_%d]",
+				trimToRunes(cvLabel, 100), meta.Focus.CVDocumentID))
+		}
 		if meta.Focus.PipelineItemID > 0 {
-			parts = append(parts, fmt.Sprintf("[Focused Tracked Role: %s | pipeline_item_id=%d, vacancy_id=%d]",
-				trimToRunes(label, 120), meta.Focus.PipelineItemID, meta.Focus.VacancyID))
+			parts = append(parts, fmt.Sprintf("[Focused Tracked Role: %s | pipeline_handle=pipe_%d, vacancy_handle=vac_%d, pipeline_item_id=%d, vacancy_id=%d]",
+				trimToRunes(label, 120), meta.Focus.PipelineItemID, meta.Focus.VacancyID, meta.Focus.PipelineItemID, meta.Focus.VacancyID))
 		} else if meta.Focus.VacancyID > 0 {
-			parts = append(parts, fmt.Sprintf("[Focused Role: %s | vacancy_id=%d]",
-				trimToRunes(label, 120), meta.Focus.VacancyID))
-		} else if strings.EqualFold(meta.Focus.Kind, "cv") {
+			parts = append(parts, fmt.Sprintf("[Focused Role: %s | vacancy_handle=vac_%d, vacancy_id=%d]",
+				trimToRunes(label, 120), meta.Focus.VacancyID, meta.Focus.VacancyID))
+		} else if strings.EqualFold(meta.Focus.Kind, "cv") && meta.Focus.CVDocumentID == 0 {
 			parts = append(parts, "[Focused Context: CV Studio Profile]")
 		}
 	}
@@ -76,31 +86,69 @@ func appendShownVacanciesNote(content string, vacancies []models.Vacancy) string
 		if i > 0 {
 			b.WriteString("; ")
 		}
-		fmt.Fprintf(&b, "#%d %s @ %s (%s)", v.ID, trimToRunes(v.Title, 60), trimToRunes(v.Company, 40), cmp.Or(v.WorkplaceType, "Open"))
+		fmt.Fprintf(&b, "vac_%d (#%d) %s @ %s (%s)", v.ID, v.ID, trimToRunes(v.Title, 60), trimToRunes(v.Company, 40), cmp.Or(v.WorkplaceType, "Open"))
 	}
 	b.WriteString("]")
 	return b.String()
 }
 
-func formatCandidateContext(profile *models.CandidateProfile) string {
-	if profile == nil {
+func formatCVLibraryContext(focus *HunterFocusContext) string {
+	if focus == nil || len(focus.CVLibrary) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n<candidate_context>\n")
+	b.WriteString("\n<cv_library>\n")
+	limit := min(len(focus.CVLibrary), 10)
+	for i := 0; i < limit; i++ {
+		d := focus.CVLibrary[i]
+		fmt.Fprintf(&b, "- cv_handle=cv_%d, kind=%s, primary=%t, read_only=%t, template=%s, title=%q, target_role=%q",
+			d.ID, d.Kind, d.IsPrimary, d.IsReadOnly, d.TemplateID,
+			sanitizeXMLUntrusted(trimToRunes(d.Title, 60)),
+			sanitizeXMLUntrusted(trimToRunes(d.TargetRole, 60)),
+		)
+		if d.Kind == models.CVKindTailored && d.TargetVacancyID != nil {
+			fmt.Fprintf(&b, ", target_vacancy=vac_%d", *d.TargetVacancyID)
+		}
+		if d.SourceCVID != nil {
+			fmt.Fprintf(&b, ", source=cv_%d", *d.SourceCVID)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("</cv_library>")
+	return b.String()
+}
+
+func formatCandidateContext(profile *models.CandidateProfile) string {
+	return formatCandidateContextWithHandle(profile, nil)
+}
+
+func formatCandidateContextWithHandle(profile *models.CandidateProfile, focus *HunterFocusContext) string {
+	if profile == nil {
+		return ""
+	}
+	openTag := "\n<candidate_context>\n"
+	if focus != nil && focus.CVDocument != nil && focus.CVDocument.ID > 0 {
+		openTag = fmt.Sprintf("\n<candidate_context handle=\"cv_%d\" title=%q kind=\"%s\">\n",
+			focus.CVDocument.ID, sanitizeXMLUntrusted(trimToRunes(focus.CVDocument.Title, 60)), focus.CVDocument.Kind)
+	}
+	const closeTag = "\n</candidate_context>"
+	// Reserve closing tag length before trimming so </candidate_context> is never truncated on rich CVs.
+	bodyBudget := max(1200, 6800-len(openTag)-len(closeTag))
+
+	var b strings.Builder
 	if strings.TrimSpace(profile.FullName) != "" {
-		b.WriteString("Name: " + trimToRunes(profile.FullName, 80) + "\n")
+		b.WriteString("Name: " + sanitizeXMLUntrusted(trimToRunes(profile.FullName, 80)) + "\n")
 	}
 	if strings.TrimSpace(profile.Headline) != "" {
-		b.WriteString("Headline: " + trimToRunes(profile.Headline, 180) + "\n")
+		b.WriteString("Headline: " + sanitizeXMLUntrusted(trimToRunes(profile.Headline, 180)) + "\n")
 	} else {
 		b.WriteString("Headline: (empty)\n")
 	}
 	if strings.TrimSpace(profile.Location) != "" {
-		b.WriteString("Location: " + trimToRunes(profile.Location, 120) + "\n")
+		b.WriteString("Location: " + sanitizeXMLUntrusted(trimToRunes(profile.Location, 120)) + "\n")
 	}
 	if strings.TrimSpace(profile.Summary) != "" {
-		b.WriteString("Summary: " + trimToRunes(profile.Summary, 1000) + "\n")
+		b.WriteString("Summary: " + sanitizeXMLUntrusted(trimToRunes(profile.Summary, 1000)) + "\n")
 	} else {
 		b.WriteString("Summary: (empty)\n")
 	}
@@ -220,8 +268,7 @@ func formatCandidateContext(profile *models.CandidateProfile) string {
 			fmt.Fprintf(&b, "- %s (%s, %s)\n", trimToRunes(cert.Name, 80), trimToRunes(cert.Issuer, 60), trimToRunes(cert.IssueDate, 24))
 		}
 	}
-	b.WriteString("</candidate_context>")
-	return trimToRunes(b.String(), 6800)
+	return openTag + sanitizeXMLUntrusted(trimToRunes(b.String(), bodyBudget)) + closeTag
 }
 
 func derefString(ptr *string) string {
@@ -270,50 +317,63 @@ func formatFocusedContext(focus *HunterFocusContext) string {
 	if focus == nil {
 		return ""
 	}
+	var out strings.Builder
+	if focus.CVDocument != nil && focus.CVDocument.ID > 0 {
+		d := focus.CVDocument
+		fmt.Fprintf(&out, "\n<focused_cv handle=\"cv_%d\" kind=\"%s\" primary=\"%t\" read_only=\"%t\">\n",
+			d.ID, d.Kind, d.IsPrimary, d.IsReadOnly)
+		fmt.Fprintf(&out, "title: %s\ntarget_role: %s\ntemplate_id: %s\n",
+			sanitizeXMLUntrusted(trimToRunes(d.Title, 120)),
+			sanitizeXMLUntrusted(trimToRunes(d.TargetRole, 120)),
+			d.TemplateID,
+		)
+		if d.Kind == models.CVKindTailored && d.SourceCVID != nil {
+			fmt.Fprintf(&out, "source_cv_handle: cv_%d\n", *d.SourceCVID)
+		}
+		out.WriteString("</focused_cv>")
+	}
 	if focus.PipelineItem != nil {
 		item := focus.PipelineItem
-		var b strings.Builder
-		b.WriteString("\n<focused_context type=\"pipeline_item\">\n")
-		fmt.Fprintf(&b, "pipeline_item_id: %d\nvacancy_id: %d\nstage: %s\n", item.ID, item.VacancyID, item.Stage)
+		out.WriteString("\n<focused_context type=\"pipeline_item\">\n")
+		fmt.Fprintf(&out, "pipeline_handle: pipe_%d\nvacancy_handle: vac_%d\npipeline_item_id: %d\nvacancy_id: %d\nstage: %s\n",
+			item.ID, item.VacancyID, item.ID, item.VacancyID, item.Stage)
 		if item.ATSScore != nil {
-			fmt.Fprintf(&b, "saved_ats_score: %d\n", *item.ATSScore)
+			fmt.Fprintf(&out, "saved_ats_score: %d\n", *item.ATSScore)
 		}
 		if focus.ATSMatch != nil {
-			writeFocusATSMatch(&b, focus.ATSMatch)
+			writeFocusATSMatch(&out, focus.ATSMatch)
 		}
 		if item.AppliedDate != nil {
-			b.WriteString("applied_date: " + trimToRunes(*item.AppliedDate, 60) + "\n")
+			out.WriteString("applied_date: " + sanitizeXMLUntrusted(trimToRunes(*item.AppliedDate, 60)) + "\n")
 		}
 		if item.NextInterviewDate != nil {
-			b.WriteString("next_interview_date: " + trimToRunes(*item.NextInterviewDate, 100) + "\n")
+			out.WriteString("next_interview_date: " + sanitizeXMLUntrusted(trimToRunes(*item.NextInterviewDate, 100)) + "\n")
 		}
 		if item.Vacancy != nil {
-			writeFocusedVacancy(&b, item.Vacancy)
+			writeFocusedVacancy(&out, item.Vacancy)
 		}
 		if len(item.Notes.V) > 0 {
-			b.WriteString("recent_notes: " + strings.Join(limitSlice(item.Notes.V, 3), " | ") + "\n")
+			out.WriteString("recent_notes: " + sanitizeXMLUntrusted(strings.Join(limitSlice(item.Notes.V, 3), " | ")) + "\n")
 		}
 		if item.EmailDraft != nil {
-			b.WriteString(fmt.Sprintf("existing_email_draft: to=%q subject=%q body=%q\n",
-				trimToRunes(item.EmailDraft.V.To, 120),
-				trimToRunes(item.EmailDraft.V.Subject, 140),
-				trimToRunes(item.EmailDraft.V.Body, 400)))
+			out.WriteString(fmt.Sprintf("existing_email_draft: to=%q subject=%q body=%q\n",
+				sanitizeXMLUntrusted(trimToRunes(item.EmailDraft.V.To, 120)),
+				sanitizeXMLUntrusted(trimToRunes(item.EmailDraft.V.Subject, 140)),
+				sanitizeXMLUntrusted(trimToRunes(item.EmailDraft.V.Body, 400))))
 		}
-		b.WriteString("</focused_context>")
-		return b.String()
+		out.WriteString("</focused_context>")
+		return out.String()
 	}
 	if focus.Vacancy != nil {
-		var b strings.Builder
-		b.WriteString("\n<focused_context type=\"vacancy\">\n")
-		fmt.Fprintf(&b, "vacancy_id: %d\n", focus.Vacancy.ID)
+		out.WriteString("\n<focused_context type=\"vacancy\">\n")
+		fmt.Fprintf(&out, "vacancy_handle: vac_%d\nvacancy_id: %d\n", focus.Vacancy.ID, focus.Vacancy.ID)
 		if focus.ATSMatch != nil {
-			writeFocusATSMatch(&b, focus.ATSMatch)
+			writeFocusATSMatch(&out, focus.ATSMatch)
 		}
-		writeFocusedVacancy(&b, focus.Vacancy)
-		b.WriteString("</focused_context>")
-		return b.String()
+		writeFocusedVacancy(&out, focus.Vacancy)
+		out.WriteString("</focused_context>")
 	}
-	return ""
+	return out.String()
 }
 
 func writeFocusATSMatch(b *strings.Builder, match *ATSBaseline) {
@@ -348,30 +408,33 @@ func formatTrackedJobsContext(focus *HunterFocusContext) string {
 		if item.ATSScore != nil {
 			scoreVal = *item.ATSScore
 		}
-		fmt.Fprintf(&b, "- pipeline_item_id=%d, vacancy_id=%d, stage=%s, ats_score=%d, title=%q, company=%q, has_email_draft=%t\n",
-			item.ID, item.VacancyID, item.Stage, scoreVal, trimToRunes(title, 60), trimToRunes(company, 40), item.EmailDraft != nil)
+		fmt.Fprintf(&b, "- pipeline_handle=pipe_%d, vacancy_handle=vac_%d, pipeline_item_id=%d, vacancy_id=%d, stage=%s, ats_score=%d, title=%q, company=%q, has_email_draft=%t\n",
+			item.ID, item.VacancyID, item.ID, item.VacancyID, item.Stage, scoreVal,
+			sanitizeXMLUntrusted(trimToRunes(title, 60)),
+			sanitizeXMLUntrusted(trimToRunes(company, 40)),
+			item.EmailDraft != nil)
 	}
 	b.WriteString("</tracked_jobs>")
 	return b.String()
 }
 
 func writeFocusedVacancy(b *strings.Builder, v *models.Vacancy) {
-	b.WriteString("title: " + trimToRunes(v.Title, 140) + "\n")
-	b.WriteString("company: " + trimToRunes(v.Company, 100) + "\n")
-	b.WriteString("location: " + trimToRunes(v.Location, 100) + " (" + v.WorkplaceType + ")\n")
+	b.WriteString("title: " + sanitizeXMLUntrusted(trimToRunes(v.Title, 140)) + "\n")
+	b.WriteString("company: " + sanitizeXMLUntrusted(trimToRunes(v.Company, 100)) + "\n")
+	b.WriteString("location: " + sanitizeXMLUntrusted(trimToRunes(v.Location, 100)) + " (" + v.WorkplaceType + ")\n")
 	if strings.TrimSpace(v.Salary) != "" {
-		b.WriteString("salary: " + trimToRunes(v.Salary, 80) + "\n")
+		b.WriteString("salary: " + sanitizeXMLUntrusted(trimToRunes(v.Salary, 80)) + "\n")
 	}
 	if len(v.Tags.V) > 0 {
-		b.WriteString("tags: " + strings.Join(limitSlice(v.Tags.V, 8), ", ") + "\n")
+		b.WriteString("tags: " + sanitizeXMLUntrusted(strings.Join(limitSlice(v.Tags.V, 8), ", ")) + "\n")
 	}
 	if len(v.Requirements.V) > 0 {
-		b.WriteString("requirements: " + trimToRunes(strings.Join(limitSlice(v.Requirements.V, 5), "; "), 500) + "\n")
+		b.WriteString("requirements: " + sanitizeXMLUntrusted(trimToRunes(strings.Join(limitSlice(v.Requirements.V, 5), "; "), 500)) + "\n")
 	}
 	if v.ApplyEmail != nil && strings.TrimSpace(*v.ApplyEmail) != "" {
-		b.WriteString("apply_email: " + trimToRunes(*v.ApplyEmail, 160) + "\n")
+		b.WriteString("apply_email: " + sanitizeXMLUntrusted(trimToRunes(*v.ApplyEmail, 160)) + "\n")
 	}
 	if v.Description != nil && strings.TrimSpace(*v.Description) != "" {
-		b.WriteString("description: " + trimToRunes(*v.Description, 600) + "\n")
+		b.WriteString("description: " + sanitizeXMLUntrusted(trimToRunes(*v.Description, 600)) + "\n")
 	}
 }

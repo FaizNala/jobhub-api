@@ -16,6 +16,10 @@ func createPipelineItemsTable(ctx context.Context) error {
 		table.String("next_interview_date").Nullable()
 		table.JSONB("notes").Default("[]")
 		table.Integer("ats_score").Nullable()
+		// FKs to cv_documents and cv_snapshots are attached in 000006 once those tables exist.
+		table.BigInteger("cv_document_id").Nullable()
+		table.BigInteger("applied_cv_snapshot_id").Nullable()
+		table.Integer("applied_ats_score").Nullable()
 		table.JSONB("email_draft").Nullable()
 		table.Timestamps()
 

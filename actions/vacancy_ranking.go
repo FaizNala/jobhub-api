@@ -82,6 +82,10 @@ func RankVacanciesForProfile(vacancies []models.Vacancy, profile *models.Candida
 	return out
 }
 
+func ExtractProfileCountries(profile *models.CandidateProfile) map[string]struct{} {
+	return extractProfileCountries(profile)
+}
+
 func extractProfileCountries(profile *models.CandidateProfile) map[string]struct{} {
 	countries := make(map[string]struct{})
 	candidates := make([]string, 0, 6)
@@ -148,7 +152,7 @@ func scoreVacancyForProfile(
 		roleFields := append([]string{v.Title, v.Category}, v.Tags.V...)
 		seenVacancyToken := make(map[string]struct{})
 		for _, field := range roleFields {
-			for _, tok := range splitWords(field) {
+			for _, tok := range splitMeaningfulWords(field) {
 				if _, already := seenVacancyToken[tok]; already {
 					continue
 				}
@@ -193,17 +197,51 @@ func collectProfileTokens(profile *models.CandidateProfile) map[string]struct{} 
 		sources = append(sources, profile.Preferences.V.TargetRoles...)
 	}
 	for _, src := range sources {
-		for _, tok := range splitWords(src) {
+		for _, tok := range splitMeaningfulWords(src) {
 			tokens[tok] = struct{}{}
 		}
 	}
 	return tokens
 }
 
-func splitWords(raw string) []string {
-	return strings.FieldsFunc(strings.ToLower(raw), func(r rune) bool {
+var rankingStopWords = map[string]struct{}{
+	"the": {}, "and": {}, "for": {}, "with": {}, "from": {}, "this": {}, "that": {},
+	"our": {}, "you": {}, "your": {}, "are": {}, "will": {}, "have": {}, "has": {},
+	"into": {}, "over": {}, "all": {}, "any": {}, "new": {}, "role": {}, "job": {},
+	"work": {}, "team": {}, "based": {}, "full": {}, "part": {}, "time": {},
+	"di": {}, "dan": {}, "atau": {}, "untuk": {}, "yang": {}, "dengan": {}, "dari": {},
+	"pada": {}, "ke": {}, "in": {}, "of": {}, "to": {}, "at": {}, "on": {}, "by": {},
+	"an": {}, "as": {}, "is": {}, "be": {}, "or": {}, "pt": {}, "cv": {}, "tbk": {},
+	"inc": {}, "ltd": {}, "llc": {}, "co": {}, "corp": {},
+}
+
+var shortAllowedTokens = map[string]struct{}{
+	"go": {}, "c": {}, "r": {}, "ai": {}, "ui": {}, "ux": {}, "qa": {}, "pm": {},
+	"hr": {}, "it": {}, "bi": {}, "ml": {}, "db": {}, "js": {}, "ts": {},
+}
+
+func isRankingStopWord(tok string) bool {
+	if _, banned := rankingStopWords[tok]; banned {
+		return true
+	}
+	if len(tok) <= 2 {
+		_, allowed := shortAllowedTokens[tok]
+		return !allowed
+	}
+	return false
+}
+
+func splitMeaningfulWords(raw string) []string {
+	parts := strings.FieldsFunc(strings.ToLower(raw), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
+	out := make([]string, 0, len(parts))
+	for _, tok := range parts {
+		if !isRankingStopWord(tok) {
+			out = append(out, tok)
+		}
+	}
+	return out
 }
 
 func derefPtrStr(ptr *string) string {

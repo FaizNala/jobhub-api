@@ -139,8 +139,92 @@ func ListDueScrapeTargets(ctx context.Context, limit int) ([]models.ScrapeTarget
 	return targets, nil
 }
 
+// SyncActiveCVScrapeDemand registers demand targets for primary CVs and Pro secondary matching Role CVs.
+func SyncActiveCVScrapeDemand(ctx context.Context) (int, error) {
+	docs, err := model.Query[models.CVDocument]().
+		WhereEq("kind", models.CVKindBase).
+		WhereEq("include_in_matching", true).
+		WhereNull("archived_at").
+		Where("target_role", "!=", "").
+		OrderByDesc("updated_at").
+		Limit(200).
+		Get(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("load active cv docs for scrape demand: %w", err)
+	}
+
+	entCache := make(map[int64]ResolvedEntitlements)
+	profileCache := make(map[int64]*models.CandidateProfile)
+	seen := make(map[string]struct{})
+	registered := 0
+
+	for i := range docs {
+		doc := &docs[i]
+		ent, ok := entCache[doc.UserID]
+		if !ok {
+			resolved, rErr := ResolveEntitlements(ctx, doc.UserID)
+			if rErr != nil {
+				continue
+			}
+			ent = resolved
+			entCache[doc.UserID] = ent
+		}
+		if !doc.IsPrimary && (!ent.MultiCVMatching || isDocReadOnly(ctx, doc.UserID, doc, ent.MaxBaseCVs)) {
+			continue
+		}
+
+		loc := ""
+		workplace := ""
+		prof, pOK := profileCache[doc.UserID]
+		if !pOK {
+			if loaded, lErr := model.Query[models.CandidateProfile]().WhereEq("user_id", doc.UserID).First(ctx); lErr == nil {
+				prof = &loaded
+			}
+			profileCache[doc.UserID] = prof
+		}
+		if prof != nil {
+			loc = prof.Location
+			if prof.Preferences != nil {
+				if len(prof.Preferences.V.TargetLocations) > 0 {
+					loc = prof.Preferences.V.TargetLocations[0]
+				}
+				if len(prof.Preferences.V.WorkModels) == 1 {
+					workplace = prof.Preferences.V.WorkModels[0]
+				}
+			}
+		}
+		if doc.WorkplaceTypesOverride != nil && len(doc.WorkplaceTypesOverride.V) == 1 {
+			workplace = doc.WorkplaceTypesOverride.V[0]
+		}
+
+		query := strings.ToLower(strings.Join(strings.Fields(doc.TargetRole), " "))
+		cc := scraper.InferCountryCode(loc)
+		ccStr := ""
+		if cc != nil {
+			ccStr = *cc
+		}
+		dedupeKey := query + "|" + ccStr + "|" + workplace
+		if _, dup := seen[dedupeKey]; dup {
+			continue
+		}
+		seen[dedupeKey] = struct{}{}
+
+		if err := RecordScrapeDemand(ctx, ScrapeDemandInput{
+			Query:         doc.TargetRole,
+			Location:      loc,
+			CountryCode:   cc,
+			WorkplaceType: workplace,
+			Category:      scraper.InferCategory("", doc.TargetRole, ""),
+		}); err == nil {
+			registered++
+		}
+	}
+	return registered, nil
+}
+
 // SyncDueScrapeTargets pauses idle non-baseline targets, executes due targets respecting daily search caps, and upserts vacancies.
 func SyncDueScrapeTargets(ctx context.Context, limit int) (*TargetSyncSummary, error) {
+	_, _ = SyncActiveCVScrapeDemand(ctx)
 	now := date.Now(ctx).UTC()
 	idleCutoff := now.AddDate(0, 0, -14)
 	pausedIdle, pauseErr := db.Table("scrape_targets").

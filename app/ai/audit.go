@@ -90,13 +90,17 @@ func ShapeAuditPrompt(
 	var vacancyBuf strings.Builder
 	if vacancy != nil {
 		vacancyBuf.WriteString("<target_vacancy>\n")
-		fmt.Fprintf(&vacancyBuf, "Title: %s\nCompany: %s\nWorkplace: %s\n", vacancy.Title, vacancy.Company, vacancy.WorkplaceType)
+		fmt.Fprintf(&vacancyBuf, "Title: %s\nCompany: %s\nWorkplace: %s\n",
+			sanitizeXMLUntrusted(vacancy.Title),
+			sanitizeXMLUntrusted(vacancy.Company),
+			sanitizeXMLUntrusted(vacancy.WorkplaceType),
+		)
 		if len(vacancy.Requirements.V) > 0 {
-			fmt.Fprintf(&vacancyBuf, "Requirements: %s\n", trimToRunes(strings.Join(limitSlice(vacancy.Requirements.V, 20), ", "), 800))
+			fmt.Fprintf(&vacancyBuf, "Requirements: %s\n", sanitizeXMLUntrusted(trimToRunes(strings.Join(limitSlice(vacancy.Requirements.V, 20), ", "), 800)))
 		}
 		if vacancy.Description != nil {
 			if desc := trimToRunes(*vacancy.Description, min(2200, budgetChars/4)); desc != "" {
-				fmt.Fprintf(&vacancyBuf, "Description: %s\n", desc)
+				fmt.Fprintf(&vacancyBuf, "Description: %s\n", sanitizeXMLUntrusted(desc))
 			}
 		}
 		vacancyBuf.WriteString("</target_vacancy>\n\n")

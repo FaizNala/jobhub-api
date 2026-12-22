@@ -16,6 +16,7 @@ import (
 
 type AuditInput struct {
 	VacancyID      int64  `json:"vacancy_id"`
+	CVDocumentID   int64  `json:"cv_document_id"`
 	IdempotencyKey string `json:"idempotency_key"`
 }
 
@@ -79,7 +80,7 @@ func StoreAudit(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	outcome, err := actions.ExecuteCVAudit(r, user, form.VacancyID, form.IdempotencyKey)
+	outcome, err := actions.ExecuteCVAuditForDocument(r, user, form.VacancyID, form.CVDocumentID, form.IdempotencyKey)
 	if err != nil {
 		var shortErr *actions.InsufficientAuditCreditsError
 		if errors.As(err, &shortErr) {

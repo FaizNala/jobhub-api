@@ -3,11 +3,12 @@ package migrations
 import (
 	"context"
 
+	"go.laravel.com/db"
 	"go.laravel.com/schema"
 )
 
 func createVacanciesTable(ctx context.Context) error {
-	return schema.Create(ctx, "vacancies", func(table *schema.Blueprint) {
+	if err := schema.Create(ctx, "vacancies", func(table *schema.Blueprint) {
 		table.ID()
 		table.String("title")
 		table.String("company")
@@ -25,6 +26,7 @@ func createVacanciesTable(ctx context.Context) error {
 		table.Text("description").Nullable()
 		table.JSONB("requirements").Default("[]")
 		table.String("posted_at").Nullable()
+		table.Timestamp("posted_at_ts").Nullable()
 		table.String("source_provider").Default("manual")
 		table.String("external_id").Nullable()
 		table.Text("raw_url").Nullable()
@@ -49,5 +51,13 @@ func createVacanciesTable(ctx context.Context) error {
 		table.Index("hydration_attempts", "hydration_next_at")
 		table.Unique("source_provider", "external_id")
 		table.FullText("title", "company", "location")
-	})
+	}); err != nil {
+		return err
+	}
+
+	if _, err := db.Exec(ctx, `CREATE INDEX vacancies_active_posted_at_ts_idx ON vacancies (posted_at_ts DESC NULLS LAST, id DESC) WHERE is_active = true`); err != nil {
+		return err
+	}
+	_, err := db.Exec(ctx, `CREATE INDEX vacancies_active_cat_posted_at_ts_idx ON vacancies (category, posted_at_ts DESC NULLS LAST, id DESC) WHERE is_active = true`)
+	return err
 }

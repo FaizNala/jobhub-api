@@ -135,54 +135,86 @@ func sanitizeAndResolveSessionFocus(
 	kind := strings.ToLower(strings.TrimSpace(raw.Kind))
 	label := strings.TrimSpace(raw.Label)
 
+	var (
+		cvID    int64
+		cvLabel string
+	)
+	if raw.CVDocumentID > 0 {
+		if doc, err := model.Query[models.CVDocument]().
+			WhereEq("id", raw.CVDocumentID).
+			WhereEq("user_id", userID).
+			WhereNull("archived_at").
+			First(ctx); err == nil {
+			cvID = doc.ID
+			cvLabel = trimPipelineRunes(cmp.Or(doc.Title, doc.TargetRole, "CV"), 120)
+		}
+	}
+
 	if raw.PipelineItemID > 0 {
 		item, err := model.Query[models.PipelineItem]().
 			WhereEq("id", raw.PipelineItemID).
 			WhereEq("user_id", userID).
 			With("vacancy").
 			First(ctx)
-		if err != nil {
-			return nil
-		}
-		if item.Vacancy == nil && item.VacancyID > 0 {
-			if vac, vacErr := model.Query[models.Vacancy]().WhereEq("id", item.VacancyID).First(ctx); vacErr == nil {
-				item.Vacancy = &vac
+		if err == nil {
+			if item.Vacancy == nil && item.VacancyID > 0 {
+				if vac, vacErr := model.Query[models.Vacancy]().WhereEq("id", item.VacancyID).First(ctx); vacErr == nil {
+					item.Vacancy = &vac
+				}
 			}
-		}
-		if item.Vacancy != nil {
-			label = item.Vacancy.Title + " @ " + item.Vacancy.Company
-		} else if label == "" {
-			label = fmt.Sprintf("Tracked Role #%d", item.ID)
-		}
-		return &models.HunterSessionFocus{
-			Kind:           "pipeline",
-			PipelineItemID: item.ID,
-			VacancyID:      item.VacancyID,
-			Label:          trimPipelineRunes(label, 120),
+			if item.Vacancy != nil {
+				label = item.Vacancy.Title + " @ " + item.Vacancy.Company
+			} else if label == "" {
+				label = fmt.Sprintf("Tracked Role #%d", item.ID)
+			}
+			outKind := "pipeline"
+			if cvID > 0 {
+				outKind = "dual"
+			}
+			return &models.HunterSessionFocus{
+				Kind:           outKind,
+				PipelineItemID: item.ID,
+				VacancyID:      item.VacancyID,
+				Label:          trimPipelineRunes(label, 120),
+				CVDocumentID:   cvID,
+				CVLabel:        cvLabel,
+			}
 		}
 	}
 
 	if raw.VacancyID > 0 {
 		v, err := model.Query[models.Vacancy]().WhereEq("id", raw.VacancyID).First(ctx)
-		if err != nil {
-			return nil
-		}
-		outKind := "vacancy"
-		if kind == "cv" {
-			outKind = "cv"
-			if label == "" {
-				label = fmt.Sprintf("CV Audit: %s @ %s", v.Title, v.Company)
+		if err == nil {
+			outKind := "vacancy"
+			if cvID > 0 {
+				outKind = "dual"
+			} else if kind == "cv" {
+				outKind = "cv"
+				if label == "" {
+					label = fmt.Sprintf("CV Audit: %s @ %s", v.Title, v.Company)
+				}
 			}
-		} else {
-			label = v.Title + " @ " + v.Company
-		}
-		return &models.HunterSessionFocus{
-			Kind:      outKind,
-			VacancyID: v.ID,
-			Label:     trimPipelineRunes(label, 120),
+			if outKind != "cv" || label == "" {
+				label = v.Title + " @ " + v.Company
+			}
+			return &models.HunterSessionFocus{
+				Kind:         outKind,
+				VacancyID:    v.ID,
+				Label:        trimPipelineRunes(label, 120),
+				CVDocumentID: cvID,
+				CVLabel:      cvLabel,
+			}
 		}
 	}
 
+	if cvID > 0 {
+		return &models.HunterSessionFocus{
+			Kind:         "cv",
+			Label:        cvLabel,
+			CVDocumentID: cvID,
+			CVLabel:      cvLabel,
+		}
+	}
 	if kind == "cv" {
 		return &models.HunterSessionFocus{
 			Kind:  "cv",
@@ -238,23 +270,51 @@ func buildFocusMetaFromResolved(focus *ai.HunterFocusContext) *models.HunterSess
 	if focus == nil {
 		return nil
 	}
+	var (
+		cvID    int64
+		cvLabel string
+	)
+	if focus.CVDocument != nil && focus.CVDocument.ID > 0 {
+		cvID = focus.CVDocument.ID
+		cvLabel = trimPipelineRunes(cmp.Or(focus.CVDocument.Title, focus.CVDocument.TargetRole, "CV"), 120)
+	}
 	if focus.PipelineItem != nil {
 		label := fmt.Sprintf("Tracked Role #%d", focus.PipelineItem.ID)
 		if focus.PipelineItem.Vacancy != nil {
 			label = focus.PipelineItem.Vacancy.Title + " @ " + focus.PipelineItem.Vacancy.Company
 		}
+		outKind := "pipeline"
+		if cvID > 0 {
+			outKind = "dual"
+		}
 		return &models.HunterSessionFocus{
-			Kind:           "pipeline",
+			Kind:           outKind,
 			PipelineItemID: focus.PipelineItem.ID,
 			VacancyID:      focus.PipelineItem.VacancyID,
 			Label:          trimPipelineRunes(label, 120),
+			CVDocumentID:   cvID,
+			CVLabel:        cvLabel,
 		}
 	}
 	if focus.Vacancy != nil {
+		outKind := "vacancy"
+		if cvID > 0 {
+			outKind = "dual"
+		}
 		return &models.HunterSessionFocus{
-			Kind:      "vacancy",
-			VacancyID: focus.Vacancy.ID,
-			Label:     trimPipelineRunes(focus.Vacancy.Title+" @ "+focus.Vacancy.Company, 120),
+			Kind:         outKind,
+			VacancyID:    focus.Vacancy.ID,
+			Label:        trimPipelineRunes(focus.Vacancy.Title+" @ "+focus.Vacancy.Company, 120),
+			CVDocumentID: cvID,
+			CVLabel:      cvLabel,
+		}
+	}
+	if cvID > 0 {
+		return &models.HunterSessionFocus{
+			Kind:         "cv",
+			Label:        cvLabel,
+			CVDocumentID: cvID,
+			CVLabel:      cvLabel,
 		}
 	}
 	return nil
@@ -266,9 +326,20 @@ func resolveHunterFocusContext(
 	profile *models.CandidateProfile,
 	input HunterFocusInput,
 	trackedJobs []models.PipelineItem,
+	cvLibrary []models.CVDocument,
+	activeCV *models.CVDocument,
 ) *ai.HunterFocusContext {
-	focus := &ai.HunterFocusContext{TrackedJobs: trackedJobs}
-	hasTarget := false
+	focus := &ai.HunterFocusContext{
+		TrackedJobs: trackedJobs,
+		CVLibrary:   cvLibrary,
+		CVDocument:  activeCV,
+	}
+	hasTarget := activeCV != nil
+
+	atsCandidate := profileToSnapshot(profile)
+	if activeCV != nil {
+		atsCandidate = cvDocumentToSnapshot(activeCV, nil)
+	}
 
 	if input.PipelineItemID > 0 {
 		item, err := model.Query[models.PipelineItem]().
@@ -284,7 +355,7 @@ func resolveHunterFocusContext(
 			}
 			focus.PipelineItem = &item
 			if item.Vacancy != nil {
-				match := ats.ScoreMatch(profileToSnapshot(profile), vacancyToSnapshot(item.Vacancy))
+				match := ats.ScoreMatch(atsCandidate, vacancyToSnapshot(item.Vacancy))
 				focus.ATSMatch = &ai.ATSBaseline{
 					Score:           match.Score,
 					MatchedKeywords: match.MatchedKeywords,
@@ -294,13 +365,13 @@ func resolveHunterFocusContext(
 			hasTarget = true
 		}
 	}
-	if !hasTarget && input.VacancyID > 0 {
+	if focus.PipelineItem == nil && input.VacancyID > 0 {
 		v, err := model.Query[models.Vacancy]().
 			WhereEq("id", input.VacancyID).
 			First(ctx)
 		if err == nil {
 			focus.Vacancy = &v
-			match := ats.ScoreMatch(profileToSnapshot(profile), vacancyToSnapshot(&v))
+			match := ats.ScoreMatch(atsCandidate, vacancyToSnapshot(&v))
 			focus.ATSMatch = &ai.ATSBaseline{
 				Score:           match.Score,
 				MatchedKeywords: match.MatchedKeywords,
@@ -309,7 +380,7 @@ func resolveHunterFocusContext(
 			hasTarget = true
 		}
 	}
-	if !hasTarget && len(trackedJobs) == 0 {
+	if !hasTarget && len(trackedJobs) == 0 && len(cvLibrary) == 0 {
 		return nil
 	}
 	return focus

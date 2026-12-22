@@ -75,15 +75,18 @@ func SelectAuditModel(ctx context.Context, planSlug string) (models.AIModelPrici
 		ModelID:                  envModel,
 		FallbackModels:           db.NewJSON([]string{}),
 		Tier:                     desiredTier,
-		InputMicroUSDPer1M:       150_000,
-		CachedInputMicroUSDPer1M: 75_000,
-		OutputMicroUSDPer1M:      600_000,
+		InputMicroUSDPer1M:       aiCfg.StandardInputMicroUSDPer1M,
+		CachedInputMicroUSDPer1M: aiCfg.StandardInputMicroUSDPer1M / 2,
+		OutputMicroUSDPer1M:      aiCfg.StandardOutputMicroUSDPer1M,
 		MaxContextTokens:         128000,
 		MaxOutputTokens:          1500,
 		MarkupBps:                2500,
 		SupportsJSONSchema:       true,
 	}
 	if desiredTier == models.AITierDeep {
+		pricing.InputMicroUSDPer1M = aiCfg.DeepInputMicroUSDPer1M
+		pricing.CachedInputMicroUSDPer1M = aiCfg.DeepInputMicroUSDPer1M / 2
+		pricing.OutputMicroUSDPer1M = aiCfg.DeepOutputMicroUSDPer1M
 		pricing.MaxContextTokens = 200000
 		pricing.MaxOutputTokens = 2000
 	}
@@ -103,14 +106,14 @@ func LoadCVAuditDashboard(ctx context.Context, user *models.User) (*CVAuditDashb
 		return nil, fmt.Errorf("load cv audits: %w", err)
 	}
 
-	subView, walletView, err := LoadBillingSnapshot(ctx, user.ID)
+	_, walletView, err := LoadBillingSnapshot(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
 
 	planSlug := models.PlanSlugFree
-	if subView != nil && subView.PlanSlug != "" {
-		planSlug = subView.PlanSlug
+	if ent, entErr := ResolveEntitlements(ctx, user.ID); entErr == nil {
+		planSlug = ent.EffectivePlanSlug
 	}
 	var availCredits int64
 	if walletView != nil {
@@ -139,6 +142,10 @@ func LoadCVAuditDashboard(ctx context.Context, user *models.User) (*CVAuditDashb
 }
 
 func ExecuteCVAudit(ctx context.Context, user *models.User, vacancyID int64, rawIdempotencyKey string) (*CVAuditExecution, error) {
+	return ExecuteCVAuditForDocument(ctx, user, vacancyID, 0, rawIdempotencyKey)
+}
+
+func ExecuteCVAuditForDocument(ctx context.Context, user *models.User, vacancyID int64, cvDocumentID int64, rawIdempotencyKey string) (*CVAuditExecution, error) {
 	key := strings.TrimSpace(rawIdempotencyKey)
 	if key != "" {
 		existing, findErr := model.Query[models.CVAudit]().
@@ -182,6 +189,26 @@ func ExecuteCVAudit(ctx context.Context, user *models.User, vacancyID int64, raw
 	if err != nil {
 		return nil, err
 	}
+	var (
+		auditCVID      *int64
+		auditCVVersion *int
+	)
+	if cvDocumentID > 0 {
+		doc, docErr := FindOwnedCVDocument(ctx, user, cvDocumentID)
+		if docErr != nil {
+			return nil, docErr
+		}
+		profile = hydrateProfileWithCVDocument(profile, &doc)
+		docID := doc.ID
+		docVer := doc.Version
+		auditCVID = &docID
+		auditCVVersion = &docVer
+	} else if primaryDoc, pErr := findPrimaryCVDocument(ctx, user.ID); pErr == nil && primaryDoc != nil {
+		docID := primaryDoc.ID
+		docVer := primaryDoc.Version
+		auditCVID = &docID
+		auditCVVersion = &docVer
+	}
 
 	var vacancyPtr *models.Vacancy
 	var vacancyIDPtr *int64
@@ -196,21 +223,17 @@ func ExecuteCVAudit(ctx context.Context, user *models.User, vacancyID int64, raw
 		vacancySnap = vacancyToSnapshot(&v)
 	}
 
-	subView, walletView, err := LoadBillingSnapshot(ctx, user.ID)
+	_, walletView, err := LoadBillingSnapshot(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	planSlug := models.PlanSlugFree
-	planContextTokens := 16000
-	if subView != nil {
-		if subView.PlanSlug != "" {
-			planSlug = subView.PlanSlug
-		}
-		if subView.MaxContextTokens > 0 {
-			planContextTokens = subView.MaxContextTokens
-		}
+	ent, err := ResolveEntitlements(ctx, user.ID)
+	if err != nil {
+		return nil, err
 	}
+	planSlug := ent.EffectivePlanSlug
+	planContextTokens := ent.MaxContextTokens
 
 	pricing, err := SelectAuditModel(ctx, planSlug)
 	if err != nil {
@@ -275,6 +298,8 @@ func ExecuteCVAudit(ctx context.Context, user *models.User, vacancyID int64, raw
 	audit := models.CVAudit{
 		UserID:           user.ID,
 		VacancyID:        vacancyIDPtr,
+		CVDocumentID:     auditCVID,
+		CVVersion:        auditCVVersion,
 		HoldID:           &hold.ID,
 		Tier:             pricing.Tier,
 		ModelUsed:        result.ModelUsed,

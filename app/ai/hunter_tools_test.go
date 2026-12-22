@@ -198,7 +198,7 @@ func TestBuildHunterPlanMessagesExtractsPDFFor9RouterAndPreservesHistoryVacancyI
 	if strings.Contains(raw, seededWelcomeContent) {
 		t.Fatalf("expected seeded welcome boilerplate skipped from planner history, got %s", raw)
 	}
-	if !strings.Contains(raw, "[Shown vacancies: #77 Product Manager @ KirimPay (Hybrid)]") {
+	if !strings.Contains(raw, "[Shown vacancies: vac_77 (#77) Product Manager @ KirimPay (Hybrid)]") {
 		t.Fatalf("expected shown vacancy metadata injected in history, got %s", raw)
 	}
 	if !strings.Contains(userContent, "SectionCounts: experiences=0") {

@@ -110,7 +110,7 @@ func CompleteAuditJSON(
 	}
 	attachOpenRouterOptions(payload, baseURL, pricing, true)
 
-	decoded, err := postAuditPayload(ctx, cfg.APIKey, baseURL, timeout, pricing.ModelID, payload)
+	decoded, err := postStructuredPayload(ctx, cfg.APIKey, baseURL, timeout, pricing.ModelID, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func CompleteAuditJSON(
 	}, nil
 }
 
-func postAuditPayload(
+func postStructuredPayload(
 	ctx context.Context,
 	apiKey, baseURL string,
 	timeout time.Duration,

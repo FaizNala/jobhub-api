@@ -32,12 +32,14 @@ type UserView struct {
 }
 
 type SubscriptionView struct {
-	PlanSlug           string    `json:"plan_slug"`
-	PlanName           string    `json:"plan_name"`
-	Status             string    `json:"status"`
-	MaxContextTokens   int       `json:"max_context_tokens"`
-	CurrentPeriodStart time.Time `json:"current_period_start"`
-	CurrentPeriodEnd   time.Time `json:"current_period_end"`
+	PlanSlug           string                `json:"plan_slug"`
+	EffectivePlanSlug  string                `json:"effective_plan_slug,omitempty"`
+	PlanName           string                `json:"plan_name"`
+	Status             string                `json:"status"`
+	MaxContextTokens   int                   `json:"max_context_tokens"`
+	Entitlements       *ResolvedEntitlements `json:"entitlements,omitempty"`
+	CurrentPeriodStart time.Time             `json:"current_period_start"`
+	CurrentPeriodEnd   time.Time             `json:"current_period_end"`
 }
 
 type WalletView struct {

@@ -30,11 +30,15 @@ type BillingConfig struct {
 }
 
 type AIConfig struct {
-	BaseURL   string
-	APIKey    string
-	Model     string
-	DeepModel string
-	Timeout   time.Duration
+	BaseURL                     string
+	APIKey                      string
+	Model                       string
+	DeepModel                   string
+	Timeout                     time.Duration
+	StandardInputMicroUSDPer1M  int64
+	StandardOutputMicroUSDPer1M int64
+	DeepInputMicroUSDPer1M      int64
+	DeepOutputMicroUSDPer1M     int64
 }
 
 type ScraperConfig struct {
@@ -108,11 +112,15 @@ func New(env *config.Env, app *laravel.App) Services {
 			Timeout:       10 * time.Second,
 		},
 		AI: AIConfig{
-			BaseURL:   cmp.Or(env.String("AI_BASE_URL", "https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1"),
-			APIKey:    env.String("AI_API_KEY", ""),
-			Model:     env.String("AI_MODEL", ""),
-			DeepModel: env.String("AI_DEEP_MODEL", ""),
-			Timeout:   time.Duration(aiTimeoutSec) * time.Second,
+			BaseURL:                     cmp.Or(env.String("AI_BASE_URL", "https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1"),
+			APIKey:                      env.String("AI_API_KEY", ""),
+			Model:                       env.String("AI_MODEL", ""),
+			DeepModel:                   env.String("AI_DEEP_MODEL", ""),
+			Timeout:                     time.Duration(aiTimeoutSec) * time.Second,
+			StandardInputMicroUSDPer1M:  positiveInt64Or(int64(env.Int("AI_STANDARD_INPUT_MICRO_USD_PER_1M", 150_000)), 150_000),
+			StandardOutputMicroUSDPer1M: positiveInt64Or(int64(env.Int("AI_STANDARD_OUTPUT_MICRO_USD_PER_1M", 600_000)), 600_000),
+			DeepInputMicroUSDPer1M:      positiveInt64Or(int64(env.Int("AI_DEEP_INPUT_MICRO_USD_PER_1M", 3_000_000)), 3_000_000),
+			DeepOutputMicroUSDPer1M:     positiveInt64Or(int64(env.Int("AI_DEEP_OUTPUT_MICRO_USD_PER_1M", 15_000_000)), 15_000_000),
 		},
 		Scraper: ScraperConfig{
 			WebhookSecret:  env.String("SCRAPER_WEBHOOK_SECRET", defaultWebhookSecret),
@@ -127,4 +135,11 @@ func New(env *config.Env, app *laravel.App) Services {
 
 func From(ctx context.Context) *Services {
 	return laravel.ServicesOf[*Services](ctx)
+}
+
+func positiveInt64Or(v, fallback int64) int64 {
+	if v > 0 {
+		return v
+	}
+	return fallback
 }

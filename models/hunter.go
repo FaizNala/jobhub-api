@@ -31,6 +31,8 @@ type HunterSessionFocus struct {
 	PipelineItemID int64  `json:"pipeline_item_id,omitempty"`
 	VacancyID      int64  `json:"vacancy_id,omitempty"`
 	Label          string `json:"label,omitempty"`
+	CVDocumentID   int64  `json:"cv_document_id,omitempty"`
+	CVLabel        string `json:"cv_label,omitempty"`
 }
 
 type HunterMessageContext struct {

@@ -44,6 +44,8 @@ type CVAudit struct {
 	ID               int64                  `json:"id"`
 	UserID           int64                  `json:"user_id"`
 	VacancyID        *int64                 `json:"vacancy_id"`
+	CVDocumentID     *int64                 `json:"cv_document_id,omitempty" db:"cv_document_id"`
+	CVVersion        *int                   `json:"cv_version,omitempty" db:"cv_version"`
 	HoldID           *int64                 `json:"hold_id"`
 	Tier             string                 `json:"tier"`
 	ModelUsed        string                 `json:"model_used"`

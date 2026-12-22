@@ -47,10 +47,82 @@ definitions:
       wallet:
         $ref: '#/definitions/actions.WalletView'
     type: object
+  actions.CVDocumentListResult:
+    properties:
+      active_base_count:
+        type: integer
+      active_tailored_count:
+        type: integer
+      documents:
+        items:
+          $ref: '#/definitions/models.CVDocument'
+        type: array
+      effective_discovery_roles:
+        items:
+          type: string
+        type: array
+      entitlements:
+        $ref: '#/definitions/actions.ResolvedEntitlements'
+      role_coverage:
+        items:
+          $ref: '#/definitions/actions.RoleCoverageEntry'
+        type: array
+    type: object
+  actions.CVTailorExecution:
+    properties:
+      ats_after:
+        $ref: '#/definitions/ats.MatchResult'
+      ats_before:
+        $ref: '#/definitions/ats.MatchResult'
+      cost_micro_usd:
+        type: integer
+      cv_document:
+        $ref: '#/definitions/models.CVDocument'
+      model_used:
+        type: string
+      report:
+        $ref: '#/definitions/ai.TailorVerificationReport'
+      subscription:
+        $ref: '#/definitions/actions.SubscriptionView'
+      updated:
+        type: boolean
+      wallet:
+        $ref: '#/definitions/actions.WalletView'
+    type: object
+  actions.DailyDeckCVSummary:
+    properties:
+      id:
+        type: integer
+      is_primary:
+        type: boolean
+      matched_count:
+        type: integer
+      target_role:
+        type: string
+      title:
+        type: string
+    type: object
+  actions.DailyDeckResult:
+    properties:
+      active_cvs:
+        items:
+          $ref: '#/definitions/actions.DailyDeckCVSummary'
+        type: array
+      items:
+        items:
+          $ref: '#/definitions/models.Vacancy'
+        type: array
+      multi_cv_enabled:
+        type: boolean
+    type: object
   actions.HunterExecutionOutcome:
     properties:
       message:
         $ref: '#/definitions/models.HunterMessage'
+      mutated:
+        items:
+          type: string
+        type: array
       session:
         $ref: '#/definitions/models.HunterSession'
       subscription:
@@ -98,12 +170,46 @@ definitions:
           type: string
         type: array
     type: object
+  actions.ResolvedEntitlements:
+    properties:
+      allowed_templates:
+        items:
+          type: string
+        type: array
+      effective_plan_slug:
+        type: string
+      is_pro:
+        type: boolean
+      max_base_cvs:
+        type: integer
+      max_context_tokens:
+        type: integer
+      multi_cv_matching:
+        type: boolean
+    type: object
+  actions.RoleCoverageEntry:
+    properties:
+      covered_by_cv_id:
+        type: integer
+      covered_by_title:
+        type: string
+      is_fallback:
+        type: boolean
+      role:
+        type: string
+      source:
+        type: string
+    type: object
   actions.SubscriptionView:
     properties:
       current_period_end:
         type: string
       current_period_start:
         type: string
+      effective_plan_slug:
+        type: string
+      entitlements:
+        $ref: '#/definitions/actions.ResolvedEntitlements'
       max_context_tokens:
         type: integer
       plan_name:
@@ -142,6 +248,25 @@ definitions:
         type: integer
       topup_balance_micro_usd:
         type: integer
+    type: object
+  ai.TailorVerificationReport:
+    properties:
+      dropped_unknown_ids:
+        items:
+          type: string
+        type: array
+      rationale:
+        type: string
+      suggested_skills_to_confirm:
+        items:
+          type: string
+        type: array
+      unverified_claims:
+        items:
+          type: string
+        type: array
+      verified:
+        type: boolean
     type: object
   ats.MatchResult:
     properties:
@@ -288,6 +413,8 @@ definitions:
     type: object
   cv.AuditInput:
     properties:
+      cv_document_id:
+        type: integer
       idempotency_key:
         type: string
       vacancy_id:
@@ -298,8 +425,25 @@ definitions:
       data:
         $ref: '#/definitions/actions.CVAuditDashboard'
     type: object
+  cv.CVDocumentListResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.CVDocumentListResult'
+    type: object
+  cv.CVDocumentResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.CVDocument'
+    type: object
+  cv.CVSnapshotResponse:
+    properties:
+      data:
+        $ref: '#/definitions/models.CVSnapshot'
+    type: object
   cv.CalculateInput:
     properties:
+      cv_document_id:
+        type: integer
       job_id:
         type: integer
       target_requirements:
@@ -313,6 +457,122 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/models.CandidateProfile'
+    type: object
+  cv.StoreDocumentInput:
+    properties:
+      certifications:
+        items:
+          $ref: '#/definitions/models.CertificationItem'
+        type: array
+      contact_override:
+        $ref: '#/definitions/models.CVContactOverride'
+      education:
+        items:
+          $ref: '#/definitions/models.EducationItem'
+        type: array
+      experiences:
+        items:
+          $ref: '#/definitions/models.WorkExperience'
+        type: array
+      hard_skills:
+        items:
+          type: string
+        type: array
+      headline:
+        type: string
+      include_in_matching:
+        type: boolean
+      organizations:
+        items:
+          $ref: '#/definitions/models.OrganizationItem'
+        type: array
+      projects:
+        items:
+          $ref: '#/definitions/models.ProjectItem'
+        type: array
+      salary_min_override:
+        type: integer
+      seniority:
+        type: string
+      skills:
+        items:
+          type: string
+        type: array
+      soft_skills:
+        items:
+          type: string
+        type: array
+      summary:
+        type: string
+      target_role:
+        type: string
+      template_id:
+        type: string
+      title:
+        type: string
+      workplace_types_override:
+        items:
+          type: string
+        type: array
+    type: object
+  cv.TailorExecutionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.CVTailorExecution'
+    type: object
+  cv.TailorInput:
+    properties:
+      custom_instructions:
+        type: string
+      idempotency_key:
+        type: string
+      job_id:
+        type: integer
+      source_cv_id:
+        type: integer
+      vacancy_id:
+        type: integer
+    type: object
+  cv.UpdateDocumentInput:
+    properties:
+      certifications:
+        $ref: '#/definitions/validation.Sometimes-array_models_CertificationItem'
+      contact_override:
+        $ref: '#/definitions/validation.Sometimes-models_CVContactOverride'
+      education:
+        $ref: '#/definitions/validation.Sometimes-array_models_EducationItem'
+      experiences:
+        $ref: '#/definitions/validation.Sometimes-array_models_WorkExperience'
+      hard_skills:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      headline:
+        $ref: '#/definitions/validation.Sometimes-string'
+      include_in_matching:
+        $ref: '#/definitions/validation.Sometimes-bool'
+      organizations:
+        $ref: '#/definitions/validation.Sometimes-array_models_OrganizationItem'
+      projects:
+        $ref: '#/definitions/validation.Sometimes-array_models_ProjectItem'
+      salary_min_override:
+        $ref: '#/definitions/validation.Sometimes-int64'
+      seniority:
+        $ref: '#/definitions/validation.Sometimes-string'
+      skills:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      soft_skills:
+        $ref: '#/definitions/validation.Sometimes-array_string'
+      summary:
+        $ref: '#/definitions/validation.Sometimes-string'
+      target_role:
+        $ref: '#/definitions/validation.Sometimes-string'
+      template_id:
+        $ref: '#/definitions/validation.Sometimes-string'
+      title:
+        $ref: '#/definitions/validation.Sometimes-string'
+      version:
+        $ref: '#/definitions/validation.Sometimes-int'
+      workplace_types_override:
+        $ref: '#/definitions/validation.Sometimes-array_string'
     type: object
   cv.UpdateProfileInput:
     properties:
@@ -424,11 +684,39 @@ definitions:
         - $ref: '#/definitions/models.CVAuditResult'
         description: V is the underlying Go value stored as JSON.
     type: object
+  db.JSON-models_CVContactOverride:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.CVContactOverride'
+        description: V is the underlying Go value stored as JSON.
+    type: object
+  db.JSON-models_CVSnapshotPayload:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.CVSnapshotPayload'
+        description: V is the underlying Go value stored as JSON.
+    type: object
   db.JSON-models_ContactInfo:
     properties:
       v:
         allOf:
         - $ref: '#/definitions/models.ContactInfo'
+        description: V is the underlying Go value stored as JSON.
+    type: object
+  db.JSON-models_HunterMessageContext:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.HunterMessageContext'
+        description: V is the underlying Go value stored as JSON.
+    type: object
+  db.JSON-models_HunterSessionFocus:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.HunterSessionFocus'
         description: V is the underlying Go value stored as JSON.
     type: object
   db.JSON-models_JobPreferences:
@@ -438,8 +726,24 @@ definitions:
         - $ref: '#/definitions/models.JobPreferences'
         description: V is the underlying Go value stored as JSON.
     type: object
+  db.JSON-models_PipelineEmailDraft:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.PipelineEmailDraft'
+        description: V is the underlying Go value stored as JSON.
+    type: object
+  db.JSON-models_PlanEntitlements:
+    properties:
+      v:
+        allOf:
+        - $ref: '#/definitions/models.PlanEntitlements'
+        description: V is the underlying Go value stored as JSON.
+    type: object
   hunter.CreateSessionInput:
     properties:
+      focus_context:
+        $ref: '#/definitions/models.HunterSessionFocus'
       title:
         type: string
     type: object
@@ -452,13 +756,19 @@ definitions:
     type: object
   hunter.PromptInput:
     properties:
+      cv_document_id:
+        type: integer
       file:
         $ref: '#/definitions/web.Upload'
       idempotency_key:
         type: string
+      pipeline_item_id:
+        type: integer
       prompt:
         type: string
       session_id:
+        type: integer
+      vacancy_id:
         type: integer
     type: object
   hunter.PromptResponse:
@@ -478,6 +788,13 @@ definitions:
           $ref: '#/definitions/models.HunterSession'
         type: array
     type: object
+  hunter.UpdateSessionInput:
+    properties:
+      clear_focus:
+        type: boolean
+      focus_context:
+        $ref: '#/definitions/models.HunterSessionFocus'
+    type: object
   models.CVAudit:
     properties:
       cached_tokens:
@@ -488,6 +805,10 @@ definitions:
         type: integer
       created_at:
         type: string
+      cv_document_id:
+        type: integer
+      cv_version:
+        type: integer
       hold_id:
         type: integer
       id:
@@ -541,6 +862,164 @@ definitions:
       section:
         type: string
       suggested:
+        type: string
+    type: object
+  models.CVContactOverride:
+    properties:
+      email:
+        type: string
+      github:
+        type: string
+      linkedin:
+        type: string
+      location:
+        type: string
+      phone:
+        type: string
+      portfolio:
+        type: string
+      show_github:
+        type: boolean
+      show_portfolio:
+        type: boolean
+    type: object
+  models.CVDocument:
+    properties:
+      archived_at:
+        type: string
+      certifications:
+        $ref: '#/definitions/db.JSON-array_models_CertificationItem'
+      contact_override:
+        $ref: '#/definitions/db.JSON-models_CVContactOverride'
+      created_at:
+        type: string
+      education:
+        $ref: '#/definitions/db.JSON-array_models_EducationItem'
+      experiences:
+        $ref: '#/definitions/db.JSON-array_models_WorkExperience'
+      hard_skills:
+        $ref: '#/definitions/db.JSON-array_string'
+      headline:
+        type: string
+      id:
+        type: integer
+      include_in_matching:
+        type: boolean
+      is_primary:
+        type: boolean
+      is_read_only:
+        type: boolean
+      kind:
+        type: string
+      organizations:
+        $ref: '#/definitions/db.JSON-array_models_OrganizationItem'
+      projects:
+        $ref: '#/definitions/db.JSON-array_models_ProjectItem'
+      salary_min_override:
+        type: integer
+      seniority:
+        type: string
+      skills:
+        $ref: '#/definitions/db.JSON-array_string'
+      soft_skills:
+        $ref: '#/definitions/db.JSON-array_string'
+      source_cv_id:
+        type: integer
+      summary:
+        type: string
+      target_company:
+        type: string
+      target_role:
+        type: string
+      target_vacancy_id:
+        type: integer
+      target_vacancy_title:
+        type: string
+      template_id:
+        type: string
+      title:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+      version:
+        type: integer
+      workplace_types_override:
+        $ref: '#/definitions/db.JSON-array_string'
+    type: object
+  models.CVSnapshot:
+    properties:
+      content_hash:
+        type: string
+      created_at:
+        type: string
+      cv_document_id:
+        type: integer
+      cv_version:
+        type: integer
+      id:
+        type: integer
+      snapshot:
+        $ref: '#/definitions/db.JSON-models_CVSnapshotPayload'
+      template_id:
+        type: string
+      title:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  models.CVSnapshotPayload:
+    properties:
+      certifications:
+        items:
+          $ref: '#/definitions/models.CertificationItem'
+        type: array
+      contact:
+        $ref: '#/definitions/models.ContactInfo'
+      education:
+        items:
+          $ref: '#/definitions/models.EducationItem'
+        type: array
+      experiences:
+        items:
+          $ref: '#/definitions/models.WorkExperience'
+        type: array
+      full_name:
+        type: string
+      hard_skills:
+        items:
+          type: string
+        type: array
+      headline:
+        type: string
+      location:
+        type: string
+      organizations:
+        items:
+          $ref: '#/definitions/models.OrganizationItem'
+        type: array
+      projects:
+        items:
+          $ref: '#/definitions/models.ProjectItem'
+        type: array
+      seniority:
+        type: string
+      skills:
+        items:
+          type: string
+        type: array
+      soft_skills:
+        items:
+          type: string
+        type: array
+      summary:
+        type: string
+      target_role:
+        type: string
+      template_id:
+        type: string
+      title:
         type: string
     type: object
   models.CandidateProfile:
@@ -662,6 +1141,8 @@ definitions:
         type: integer
       content:
         type: string
+      context_meta:
+        $ref: '#/definitions/db.JSON-models_HunterMessageContext'
       cost_micro_usd:
         type: integer
       created_at:
@@ -689,10 +1170,19 @@ definitions:
       updated_at:
         type: string
     type: object
+  models.HunterMessageContext:
+    properties:
+      attachment_name:
+        type: string
+      focus:
+        $ref: '#/definitions/models.HunterSessionFocus'
+    type: object
   models.HunterSession:
     properties:
       created_at:
         type: string
+      focus_context:
+        $ref: '#/definitions/db.JSON-models_HunterSessionFocus'
       id:
         type: integer
       jobs_found_count:
@@ -704,6 +1194,21 @@ definitions:
       updated_at:
         type: string
       user_id:
+        type: integer
+    type: object
+  models.HunterSessionFocus:
+    properties:
+      cv_document_id:
+        type: integer
+      cv_label:
+        type: string
+      kind:
+        type: string
+      label:
+        type: string
+      pipeline_item_id:
+        type: integer
+      vacancy_id:
         type: integer
     type: object
   models.HunterStatusStep:
@@ -806,14 +1311,31 @@ definitions:
       user_id:
         type: integer
     type: object
+  models.PipelineEmailDraft:
+    properties:
+      body:
+        type: string
+      subject:
+        type: string
+      to:
+        type: string
+    type: object
   models.PipelineItem:
     properties:
+      applied_ats_score:
+        type: integer
+      applied_cv_snapshot_id:
+        type: integer
       applied_date:
         type: string
       ats_score:
         type: integer
       created_at:
         type: string
+      cv_document_id:
+        type: integer
+      email_draft:
+        $ref: '#/definitions/db.JSON-models_PipelineEmailDraft'
       id:
         type: integer
       next_interview_date:
@@ -839,6 +1361,8 @@ definitions:
         type: string
       description:
         type: string
+      entitlements:
+        $ref: '#/definitions/db.JSON-models_PlanEntitlements'
       features:
         $ref: '#/definitions/db.JSON-array_string'
       id:
@@ -857,6 +1381,17 @@ definitions:
         type: string
       updated_at:
         type: string
+    type: object
+  models.PlanEntitlements:
+    properties:
+      allowed_templates:
+        items:
+          type: string
+        type: array
+      max_base_cvs:
+        type: integer
+      multi_cv_matching:
+        type: boolean
     type: object
   models.ProjectItem:
     properties:
@@ -981,7 +1516,11 @@ definitions:
         type: string
       location:
         type: string
+      match_meta:
+        $ref: '#/definitions/models.VacancyMatchMeta'
       posted_at:
+        type: string
+      posted_at_ts:
         type: string
       raw_url:
         type: string
@@ -1008,6 +1547,23 @@ definitions:
       workplace_type:
         type: string
     type: object
+  models.VacancyMatchMeta:
+    properties:
+      is_fallback:
+        type: boolean
+      matched_cv_id:
+        type: integer
+      matched_cv_role:
+        type: string
+      matched_cv_title:
+        type: string
+      matched_skills:
+        items:
+          type: string
+        type: array
+      score:
+        type: integer
+    type: object
   models.WorkExperience:
     properties:
       company:
@@ -1023,6 +1579,15 @@ definitions:
       period:
         type: string
       role:
+        type: string
+    type: object
+  pipeline.DraftInput:
+    properties:
+      body:
+        type: string
+      subject:
+        type: string
+      to:
         type: string
     type: object
   pipeline.NoteInput:
@@ -1044,11 +1609,15 @@ definitions:
     type: object
   pipeline.StageInput:
     properties:
+      cv_document_id:
+        type: integer
       stage:
         type: string
     type: object
   pipeline.StoreInput:
     properties:
+      cv_document_id:
+        type: integer
       job_id:
         type: integer
       notes:
@@ -1132,6 +1701,11 @@ definitions:
       laravel:
         example: 0.1.1
         type: string
+    type: object
+  vacancies.DailyDeckResponse:
+    properties:
+      data:
+        $ref: '#/definitions/actions.DailyDeckResult'
     type: object
   vacancies.HydrationUpdatesInput:
     properties:
@@ -1360,6 +1934,28 @@ definitions:
         type: boolean
       value:
         type: boolean
+    type: object
+  validation.Sometimes-int:
+    properties:
+      present:
+        type: boolean
+      value:
+        type: integer
+    type: object
+  validation.Sometimes-int64:
+    properties:
+      present:
+        type: boolean
+      value:
+        format: int64
+        type: integer
+    type: object
+  validation.Sometimes-models_CVContactOverride:
+    properties:
+      present:
+        type: boolean
+      value:
+        $ref: '#/definitions/models.CVContactOverride'
     type: object
   validation.Sometimes-models_ContactInfo:
     properties:
@@ -1830,6 +2426,192 @@ paths:
       summary: Calculate deterministic ATS match score
       tags:
       - CV Studio
+  /v1/cv/documents:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.CVDocumentListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List CV documents
+      tags:
+      - CV Studio
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Base CV payload
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/cv.StoreDocumentInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/cv.CVDocumentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a base CV document
+      tags:
+      - CV Studio
+  /v1/cv/documents/{document}:
+    delete:
+      parameters:
+      - description: CV document ID
+        in: path
+        name: document
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Archive a CV document
+      tags:
+      - CV Studio
+    get:
+      parameters:
+      - description: CV document ID
+        in: path
+        name: document
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.CVDocumentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Show a CV document
+      tags:
+      - CV Studio
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: CV document ID
+        in: path
+        name: document
+        required: true
+        type: integer
+      - description: Fields to update
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/cv.UpdateDocumentInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.CVDocumentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update a CV document
+      tags:
+      - CV Studio
+  /v1/cv/documents/{document}/set-primary:
+    post:
+      parameters:
+      - description: CV document ID
+        in: path
+        name: document
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.CVDocumentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set primary CV document
+      tags:
+      - CV Studio
   /v1/cv/profile:
     get:
       produces:
@@ -1876,6 +2658,85 @@ paths:
       security:
       - BearerAuth: []
       summary: Update candidate CV profile
+      tags:
+      - CV Studio
+  /v1/cv/snapshots/{snapshot}:
+    get:
+      parameters:
+      - description: CV snapshot ID
+        in: path
+        name: snapshot
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.CVSnapshotResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Show a CV snapshot
+      tags:
+      - CV Studio
+  /v1/cv/tailor:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Tailoring parameters
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/cv.TailorInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/cv.TailorExecutionResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/cv.TailorExecutionResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Tailor a CV for a target vacancy
       tags:
       - CV Studio
   /v1/hunter/prompt:
@@ -1999,6 +2860,41 @@ paths:
       security:
       - BearerAuth: []
       summary: Delete Hunter session
+      tags:
+      - Hunter Agent
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Session ID
+        in: path
+        name: session
+        required: true
+        type: integer
+      - description: Focus context update
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/hunter.UpdateSessionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/hunter.SessionResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Hunter session focus
       tags:
       - Hunter Agent
   /v1/hunter/sessions/{session}/messages:
@@ -2404,6 +3300,46 @@ paths:
       summary: Show a pipeline item
       tags:
       - Pipeline
+  /v1/pipeline/{item}/draft:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Pipeline item ID
+        in: path
+        name: item
+        required: true
+        type: integer
+      - description: Email draft fields
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/pipeline.DraftInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pipeline.PipelineItemResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/system.ValidationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update pipeline item email draft
+      tags:
+      - Pipeline
   /v1/pipeline/{item}/notes:
     post:
       consumes:
@@ -2508,6 +3444,10 @@ paths:
         in: query
         name: include_remote
         type: boolean
+      - description: Optional owned CV document ID to score and apply workplace overrides
+        in: query
+        name: cv_document_id
+        type: integer
       - description: Max items (1-100)
         in: query
         name: limit
@@ -2523,6 +3463,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/vacancies.VacanciesResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
       summary: List job vacancies
       tags:
       - Vacancies
@@ -2638,6 +3582,41 @@ paths:
       security:
       - BearerAuth: []
       summary: Update a job vacancy
+      tags:
+      - Vacancies
+  /v1/vacancies/daily-deck:
+    get:
+      parameters:
+      - description: Max items (1-50, default 20)
+        in: query
+        name: limit
+        type: integer
+      - description: Optional owned CV document ID to scope matches
+        in: query
+        name: cv_document_id
+        type: integer
+      - description: Include vacancies already saved in pipeline
+        in: query
+        name: include_tracked
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/vacancies.DailyDeckResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/system.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get personalized Daily Match Deck
       tags:
       - Vacancies
   /version:

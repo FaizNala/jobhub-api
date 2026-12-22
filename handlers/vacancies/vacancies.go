@@ -4,6 +4,7 @@ import (
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 
+	"app/actions"
 	"app/handlers/system"
 	"app/models"
 )
@@ -16,8 +17,15 @@ type ListFilters struct {
 	Country       string `json:"country"`
 	WorkplaceType string `json:"workplace_type"`
 	IncludeRemote *bool  `json:"include_remote"`
+	CVDocumentID  int64  `json:"cv_document_id"`
 	Limit         int    `json:"limit"`
 	Offset        int    `json:"offset"`
+}
+
+type DailyDeckFilters struct {
+	Limit          int   `json:"limit"`
+	CVDocumentID   int64 `json:"cv_document_id"`
+	IncludeTracked bool  `json:"include_tracked"`
 }
 
 type InterviewStageInput struct {
@@ -99,4 +107,8 @@ type VacanciesResponse struct {
 
 type VacancyResponse struct {
 	Data models.Vacancy `json:"data"`
+}
+
+type DailyDeckResponse struct {
+	Data actions.DailyDeckResult `json:"data"`
 }

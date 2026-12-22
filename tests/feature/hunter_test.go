@@ -487,8 +487,12 @@ func TestHunterPDFUploadUpdatesCVProfileAndSearchesVacancies(t *testing.T) {
 	if pErr != nil {
 		t.Fatalf("reload candidate profile: %v", pErr)
 	}
-	if profile.Headline != "Senior Go Engineer" || len(profile.Experiences.V) != 2 {
-		t.Fatalf("expected merged headline and 2 experiences, got headline=%q exps=%d", profile.Headline, len(profile.Experiences.V))
+	primaryCV, cErr := model.Query[models.CVDocument]().WhereEq("user_id", userID).WhereEq("is_primary", true).First(client.Context())
+	if cErr != nil {
+		t.Fatalf("reload primary cv document: %v", cErr)
+	}
+	if primaryCV.Headline != "Senior Go Engineer" || len(primaryCV.Experiences.V) != 2 {
+		t.Fatalf("expected merged headline and 2 experiences, got headline=%q exps=%d", primaryCV.Headline, len(primaryCV.Experiences.V))
 	}
 	if profile.Preferences == nil || profile.Preferences.V.SalaryCurrency != "IDR" {
 		t.Fatalf("expected existing job preferences preserved, got %+v", profile.Preferences)
@@ -977,9 +981,9 @@ func TestHunterRecoversPrematureNarrationAndInjectsFocusedTrackedRoleContext(t *
 			strings.Contains(body, "<tracked_jobs>")
 	})
 
-	profile, err := model.Query[models.CandidateProfile]().WhereEq("user_id", userID).First(client.Context())
-	if err != nil || profile.Headline != "Senior Go Backend Engineer" {
-		t.Fatalf("expected CV updated after narration recovery, got %+v (err=%v)", profile, err)
+	primaryCV, err := model.Query[models.CVDocument]().WhereEq("user_id", userID).WhereEq("is_primary", true).First(client.Context())
+	if err != nil || primaryCV.Headline != "Senior Go Backend Engineer" {
+		t.Fatalf("expected CV updated after narration recovery, got %+v (err=%v)", primaryCV, err)
 	}
 
 	msgs, err := model.Query[models.HunterMessage]().

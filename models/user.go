@@ -15,6 +15,7 @@ type User struct {
 	Password        *string    `json:"-"`
 	RememberToken   *string    `json:"-"`
 	AvatarURL       *string    `json:"avatar_url"`
+	IsAdmin         bool       `json:"is_admin,omitempty" db:",default"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 
