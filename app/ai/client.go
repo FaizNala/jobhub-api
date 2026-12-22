@@ -39,8 +39,15 @@ type CompletionResult struct {
 type openAIChatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
@@ -51,6 +58,27 @@ type openAIChatResponse struct {
 			CachedTokens int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
+}
+
+func extractStructuredContent(resp *openAIChatResponse) string {
+	if resp == nil || len(resp.Choices) == 0 {
+		return ""
+	}
+	choice := resp.Choices[0]
+	if content := strings.TrimSpace(choice.Message.Content); content != "" {
+		return content
+	}
+	for _, tc := range choice.Message.ToolCalls {
+		if args := strings.TrimSpace(tc.Function.Arguments); args != "" {
+			return args
+		}
+	}
+	slog.Warn("ai structured response empty",
+		"model", resp.Model,
+		"finish_reason", choice.FinishReason,
+		"tool_calls", len(choice.Message.ToolCalls),
+	)
+	return ""
 }
 
 func normalizeBaseAndTimeout(cfg services.AIConfig) (string, time.Duration) {
@@ -106,6 +134,7 @@ func CompleteAuditJSON(
 		},
 		"max_tokens":      maxTokens,
 		"temperature":     0.2,
+		"stream":          false,
 		"response_format": buildAuditResponseFormat(pricing.SupportsJSONSchema),
 	}
 	attachOpenRouterOptions(payload, baseURL, pricing, true)
@@ -115,7 +144,7 @@ func CompleteAuditJSON(
 		return nil, err
 	}
 
-	audit, err := parseAuditResult(decoded.Choices[0].Message.Content)
+	audit, err := parseAuditResult(extractStructuredContent(decoded))
 	if err != nil {
 		return nil, err
 	}
@@ -169,14 +198,106 @@ func postStructuredPayload(
 		return nil, fmt.Errorf("%w: HTTP %d", ErrUpstreamUnavailable, res.Status)
 	}
 
-	decoded, err := res.JSON[openAIChatResponse]()
+	decoded, err := decodeStructuredResponse(res.Body)
 	if err != nil {
+		slog.Warn("ai structured response decode failed", "model", modelID, "base_url", baseURL, "snippet", trimToRunes(string(res.Body), 240), "err", err)
 		return nil, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
 	}
 	if len(decoded.Choices) == 0 {
 		return nil, ErrInvalidStructuredOutput
 	}
+	// Retry once without response_format if the gateway returned HTTP 200 with empty structured output.
+	if extractStructuredContent(&decoded) == "" && payload["response_format"] != nil {
+		slog.Warn("ai retrying after empty structured output", "model", modelID, "base_url", baseURL)
+		delete(payload, "response_format")
+		res2, err2 := httpclient.Timeout(timeout).
+			Token(apiKey).
+			AcceptJSON().
+			JSON(payload).
+			Post(ctx, baseURL+"/chat/completions")
+		if err2 == nil && res2.Status < http.StatusBadRequest {
+			if decoded2, decErr := decodeStructuredResponse(res2.Body); decErr == nil && len(decoded2.Choices) > 0 {
+				decoded = decoded2
+			}
+		}
+	}
 	return &decoded, nil
+}
+
+// decodeStructuredResponse handles standard JSON responses as well as proxies that ignore stream:false and emit SSE chunks.
+func decodeStructuredResponse(body []byte) (openAIChatResponse, error) {
+	trimmed := strings.TrimSpace(string(body))
+	if !strings.HasPrefix(trimmed, "data:") {
+		var decoded openAIChatResponse
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+			return openAIChatResponse{}, err
+		}
+		return decoded, nil
+	}
+
+	var (
+		assembled strings.Builder
+		out       openAIChatResponse
+	)
+	for _, line := range strings.Split(trimmed, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var chunk struct {
+			Model   string `json:"model"`
+			Choices []struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Usage struct {
+				PromptTokens        int64   `json:"prompt_tokens"`
+				CompletionTokens    int64   `json:"completion_tokens"`
+				Cost                float64 `json:"cost"`
+				PromptTokensDetails struct {
+					CachedTokens int64 `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+			continue
+		}
+		if chunk.Model != "" {
+			out.Model = chunk.Model
+		}
+		if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 {
+			out.Usage.PromptTokens = chunk.Usage.PromptTokens
+			out.Usage.CompletionTokens = chunk.Usage.CompletionTokens
+			out.Usage.Cost = chunk.Usage.Cost
+			out.Usage.PromptTokensDetails.CachedTokens = chunk.Usage.PromptTokensDetails.CachedTokens
+		}
+		if len(chunk.Choices) > 0 {
+			assembled.WriteString(chunk.Choices[0].Delta.Content)
+		}
+	}
+	if assembled.Len() == 0 {
+		return openAIChatResponse{}, ErrInvalidStructuredOutput
+	}
+	out.Choices = append(out.Choices, struct {
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"message"`
+	}{})
+	out.Choices[0].Message.Content = assembled.String()
+	return out, nil
 }
 
 func parseAuditResult(raw string) (models.CVAuditResult, error) {

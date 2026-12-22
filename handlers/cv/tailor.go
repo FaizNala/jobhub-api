@@ -3,6 +3,7 @@ package cv
 import (
 	"cmp"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"go.laravel.com/validation"
@@ -101,6 +102,7 @@ func StoreTailor(r *web.Request) *web.Response {
 			}).WithStatus(http.StatusServiceUnavailable)
 		}
 		if errors.Is(err, ai.ErrUpstreamUnavailable) || errors.Is(err, ai.ErrInvalidStructuredOutput) {
+			slog.Warn("cv tailor failed upstream or parse", "user_id", user.ID, "vacancy_id", vacancyID, "source_cv_id", form.SourceCVID, "error", err)
 			return web.JSON(map[string]any{
 				"message": "AI provider could not complete CV tailoring cleanly. No credits were deducted.",
 			}).WithStatus(http.StatusBadGateway)

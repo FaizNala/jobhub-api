@@ -135,55 +135,45 @@ func hasEntityListPatch(in UpdateCVDocumentInput) bool {
 func enforceTailoredEntityLock(src *models.CVDocument, in UpdateCVDocumentInput) error {
 	if in.Experiences != nil && !allEntitiesAllowed(
 		src.Experiences.V, *in.Experiences,
+		func(x models.WorkExperience) string { return strings.TrimSpace(x.ID) },
 		func(x models.WorkExperience) string {
-			if strings.TrimSpace(x.ID) != "" {
-				return "id:" + strings.TrimSpace(x.ID)
-			}
-			return "key:" + strings.ToLower(strings.TrimSpace(x.Company)+"|"+strings.TrimSpace(x.Role))
+			return strings.ToLower(strings.TrimSpace(x.Company) + "|" + strings.TrimSpace(x.Role))
 		},
 	) {
 		return ErrTailoredCVEntityLock
 	}
 	if in.Projects != nil && !allEntitiesAllowed(
 		src.Projects.V, *in.Projects,
+		func(x models.ProjectItem) string { return strings.TrimSpace(x.ID) },
 		func(x models.ProjectItem) string {
-			if strings.TrimSpace(x.ID) != "" {
-				return "id:" + strings.TrimSpace(x.ID)
-			}
-			return "key:" + strings.ToLower(strings.TrimSpace(x.Name))
+			return strings.ToLower(strings.TrimSpace(x.Name))
 		},
 	) {
 		return ErrTailoredCVEntityLock
 	}
 	if in.Organizations != nil && !allEntitiesAllowed(
 		src.Organizations.V, *in.Organizations,
+		func(x models.OrganizationItem) string { return strings.TrimSpace(x.ID) },
 		func(x models.OrganizationItem) string {
-			if strings.TrimSpace(x.ID) != "" {
-				return "id:" + strings.TrimSpace(x.ID)
-			}
-			return "key:" + strings.ToLower(strings.TrimSpace(x.Organization)+"|"+strings.TrimSpace(x.Role))
+			return strings.ToLower(strings.TrimSpace(x.Organization) + "|" + strings.TrimSpace(x.Role))
 		},
 	) {
 		return ErrTailoredCVEntityLock
 	}
 	if in.Education != nil && !allEntitiesAllowed(
 		src.Education.V, *in.Education,
+		func(x models.EducationItem) string { return strings.TrimSpace(x.ID) },
 		func(x models.EducationItem) string {
-			if strings.TrimSpace(x.ID) != "" {
-				return "id:" + strings.TrimSpace(x.ID)
-			}
-			return "key:" + strings.ToLower(strings.TrimSpace(x.School)+"|"+strings.TrimSpace(x.Degree))
+			return strings.ToLower(strings.TrimSpace(x.School) + "|" + strings.TrimSpace(x.Degree))
 		},
 	) {
 		return ErrTailoredCVEntityLock
 	}
 	if in.Certifications != nil && !allEntitiesAllowed(
 		src.Certifications.V, *in.Certifications,
+		func(x models.CertificationItem) string { return strings.TrimSpace(x.ID) },
 		func(x models.CertificationItem) string {
-			if strings.TrimSpace(x.ID) != "" {
-				return "id:" + strings.TrimSpace(x.ID)
-			}
-			return "key:" + strings.ToLower(strings.TrimSpace(x.Name)+"|"+strings.TrimSpace(x.Issuer))
+			return strings.ToLower(strings.TrimSpace(x.Name) + "|" + strings.TrimSpace(x.Issuer))
 		},
 	) {
 		return ErrTailoredCVEntityLock
@@ -191,16 +181,34 @@ func enforceTailoredEntityLock(src *models.CVDocument, in UpdateCVDocumentInput)
 	return nil
 }
 
-func allEntitiesAllowed[T any](source, incoming []T, keyFn func(T) string) bool {
-	allowed := make(map[string]struct{}, len(source))
+func allEntitiesAllowed[T any](source, incoming []T, idFn, fallbackKeyFn func(T) string) bool {
+	idCounts := make(map[string]int, len(source))
+	allowedIDs := make(map[string]struct{}, len(source))
 	for _, item := range source {
-		if k := keyFn(item); k != "" && k != "key:" && k != "key:|" {
-			allowed[k] = struct{}{}
+		if id := idFn(item); id != "" {
+			idCounts[id]++
+			allowedIDs[id] = struct{}{}
+		}
+	}
+	// Allow semantic-key matching only for source rows whose ID was empty or duplicated (renamed client-side by dedupeEntryIds).
+	allowedFallbackKeys := make(map[string]struct{})
+	for _, item := range source {
+		id := idFn(item)
+		if id == "" || idCounts[id] > 1 {
+			if fk := fallbackKeyFn(item); fk != "" && fk != "|" {
+				allowedFallbackKeys[fk] = struct{}{}
+			}
 		}
 	}
 	for _, item := range incoming {
-		k := keyFn(item)
-		if _, ok := allowed[k]; !ok {
+		id := idFn(item)
+		if id != "" {
+			if _, ok := allowedIDs[id]; ok {
+				continue
+			}
+		}
+		fk := fallbackKeyFn(item)
+		if _, ok := allowedFallbackKeys[fk]; !ok {
 			return false
 		}
 	}

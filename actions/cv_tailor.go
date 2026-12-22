@@ -300,13 +300,19 @@ func upsertTailoredCVDocumentTx(
 	title := trimPipelineRunes(fmt.Sprintf("%s @ %s", vacancy.Title, vacancy.Company), 255)
 
 	if err == nil {
+		// Preserve user customizations on the existing tailored CV when refreshing.
+		templateID := cmp.Or(existing.TemplateID, sourceCV.TemplateID, models.TemplateClassicATS)
+		contactOverride := existing.ContactOverride
+		if contactOverride == nil {
+			contactOverride = sourceCV.ContactOverride
+		}
 		values := db.Values{
 			"title":                title,
 			"target_role":          vacTitle,
 			"target_vacancy_title": vacTitle,
 			"target_company":       vacCompany,
 			"source_cv_id":         srcID,
-			"template_id":          cmp.Or(sourceCV.TemplateID, models.TemplateClassicATS),
+			"template_id":          templateID,
 			"headline":             projected.Headline,
 			"summary":              projected.Summary,
 			"skills":               projected.Skills,
@@ -317,7 +323,7 @@ func upsertTailoredCVDocumentTx(
 			"organizations":        projected.Organizations,
 			"education":            projected.Education,
 			"certifications":       projected.Certifications,
-			"contact_override":     sourceCV.ContactOverride,
+			"contact_override":     contactOverride,
 			"version":              existing.Version + 1,
 		}
 		if updErr := model.Update(tx, &existing, values); updErr != nil {
