@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"go.laravel.com/model"
@@ -245,6 +246,18 @@ func executeHunterTailorCV(
 		return marshalToolError("source_cv_handle must reference a base Role CV"), nil
 	}
 
+	// Enforce the same 25-credit tailoring floor as POST /api/v1/cv/tailor.
+	_, walletView, wErr := LoadBillingSnapshot(ctx, prep.User.ID)
+	if wErr == nil && walletView != nil {
+		var held int64
+		if prep.Hold != nil {
+			held = prep.Hold.HeldMicroUSD
+		}
+		if walletView.AvailableMicroUSD+held < MinTailorCreditsMicroUSD {
+			return marshalToolError("insufficient AI credits: tailoring a CV requires at least 25 credits available"), nil
+		}
+	}
+
 	stepID := fmt.Sprintf("step-cv-tailor-%d", vacancy.ID)
 	if err := pushStep(stepID, fmt.Sprintf("Tailoring CV for %s", vacancy.Company), models.HunterStepRunning, nil); err != nil {
 		return "", err
@@ -253,6 +266,8 @@ func executeHunterTailorCV(
 	// Accumulate usage onto state.extraUsage so Hunter settles once under its existing credit hold.
 	res, err := TailorCVDocumentWithoutHold(ctx, prep.User, prep.Profile, sourceCV, &vacancy, prep.Pricing, prep.PlanContextMax, args.Instructions)
 	if err != nil {
+		slog.Warn("hunter tailor cv failed", "user_id", prep.User.ID, "vacancy_id", vacancy.ID, "source_cv_id", sourceCV.ID, "error", err)
+		_ = pushStep(stepID, fmt.Sprintf("Tailoring failed for %s", vacancy.Company), models.HunterStepFailed, nil)
 		if errors.Is(err, ai.ErrUpstreamUnavailable) || errors.Is(err, ai.ErrInvalidStructuredOutput) {
 			return marshalToolError("tailoring failed cleanly; try again"), nil
 		}
@@ -274,12 +289,18 @@ func executeHunterTailorCV(
 	state.actionSummaries = append(state.actionSummaries, summaryText)
 
 	if err := pushStep(stepID, cmp.Or(fmt.Sprintf("Tailored CV for %s (%d%% -> %d%%)", vacancy.Company, res.ATSBefore.Score, res.ATSAfter.Score), "Tailored CV"), models.HunterStepCompleted, map[string]any{
-		"type":           "cv_tailored",
-		"cv_document_id": res.CVDocument.ID,
-		"cv_handle":      fmt.Sprintf("cv_%d", res.CVDocument.ID),
-		"vacancy_id":     vacancy.ID,
-		"ats_before":     res.ATSBefore.Score,
-		"ats_after":      res.ATSAfter.Score,
+		"type":                        "cv_tailored",
+		"cv_document_id":              res.CVDocument.ID,
+		"cv_handle":                   fmt.Sprintf("cv_%d", res.CVDocument.ID),
+		"vacancy_id":                  vacancy.ID,
+		"vacancy_title":               vacancy.Title,
+		"company":                     vacancy.Company,
+		"ats_before":                  res.ATSBefore.Score,
+		"ats_after":                   res.ATSAfter.Score,
+		"verified":                    res.Report.Verified,
+		"suggested_skills_to_confirm": res.Report.SuggestedSkillsToConfirm,
+		"unverified_claims":           res.Report.UnverifiedClaims,
+		"updated_existing":            res.Updated,
 	}); err != nil {
 		return "", err
 	}

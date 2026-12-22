@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 
@@ -22,7 +23,15 @@ Critical grounding rules:
 - Rewrite ONLY existing experiences and projects identified by their exact source_id.
 - Prioritize skills ONLY from the candidate's owned skills listed in <source_cv>.
 - Put relevant job-description skills the candidate does NOT already own into suggested_skills_to_confirm.
-Respond strictly as valid JSON matching the requested schema.`
+Respond with raw valid JSON ONLY (no markdown prose or commentary outside JSON) containing these exact keys:
+- headline (string, concise role-aligned headline)
+- summary (string, 2-4 factual sentences tailored to the target vacancy)
+- prioritized_hard_skills (array of strings, strictly from owned skills in <source_cv>)
+- prioritized_soft_skills (array of strings, strictly from owned skills in <source_cv>)
+- experience_rewrites (array of objects: {"source_id": "<exact Experience source_id>", "highlights": ["..."]})
+- project_rewrites (array of objects: {"source_id": "<exact Project source_id>", "overview": "...", "highlights": ["..."]})
+- suggested_skills_to_confirm (array of strings, relevant JD skills missing from <source_cv>)
+- rationale (string, 1-2 factual sentences summarizing the tailoring adjustments)`
 
 var (
 	xmlTagEscaper      = strings.NewReplacer("<", "‹", ">", "›")
@@ -187,6 +196,50 @@ func ShapeTailorPrompt(
 				break
 			}
 		}
+		for idx, org := range sourceCV.Organizations.V {
+			if idx >= 4 {
+				break
+			}
+			line := fmt.Sprintf("Organization[%s @ %s | %s]: %s ; %s\n",
+				sanitizeXMLUntrusted(trimToRunes(org.Role, 60)),
+				sanitizeXMLUntrusted(trimToRunes(org.Organization, 80)),
+				sanitizeXMLUntrusted(trimToRunes(org.Period, 40)),
+				sanitizeXMLUntrusted(trimToRunes(org.Description, 180)),
+				sanitizeXMLUntrusted(strings.Join(trimSliceRunes(limitSlice(org.Highlights, 3), 180), " ; ")),
+			)
+			if !appendBoundedLine(&srcBuf, sourceBudget, line) {
+				break
+			}
+		}
+		for idx, edu := range sourceCV.Education.V {
+			if idx >= 3 {
+				break
+			}
+			line := fmt.Sprintf("Education[%s | %s | %s | %s | GPA=%s]: %s\n",
+				sanitizeXMLUntrusted(trimToRunes(edu.School, 80)),
+				sanitizeXMLUntrusted(trimToRunes(edu.Degree, 60)),
+				sanitizeXMLUntrusted(trimToRunes(derefString(edu.Field), 60)),
+				sanitizeXMLUntrusted(trimToRunes(edu.Year, 30)),
+				sanitizeXMLUntrusted(trimToRunes(derefString(edu.GPA), 20)),
+				sanitizeXMLUntrusted(strings.Join(trimSliceRunes(limitSlice(edu.Highlights, 3), 160), " ; ")),
+			)
+			if !appendBoundedLine(&srcBuf, sourceBudget, line) {
+				break
+			}
+		}
+		for idx, cert := range sourceCV.Certifications.V {
+			if idx >= 6 {
+				break
+			}
+			line := fmt.Sprintf("Certification[%s | %s | %s]\n",
+				sanitizeXMLUntrusted(trimToRunes(cert.Name, 90)),
+				sanitizeXMLUntrusted(trimToRunes(cert.Issuer, 70)),
+				sanitizeXMLUntrusted(trimToRunes(cert.IssueDate, 30)),
+			)
+			if !appendBoundedLine(&srcBuf, sourceBudget, line) {
+				break
+			}
+		}
 	}
 
 	userPrompt := trimToRunes(srcBuf.String(), sourceBudget) + "\n</source_cv>\n\n" + tail
@@ -217,6 +270,7 @@ func CompleteTailorJSON(
 		},
 		"max_tokens":      maxTokens,
 		"temperature":     0.2,
+		"stream":          false,
 		"response_format": buildTailorResponseFormat(pricing.SupportsJSONSchema),
 	}
 	attachOpenRouterOptions(payload, baseURL, pricing, true)
@@ -226,7 +280,7 @@ func CompleteTailorJSON(
 		return nil, err
 	}
 
-	proj, err := parseTailorProjection(decoded.Choices[0].Message.Content)
+	proj, err := parseTailorProjection(extractStructuredContent(decoded))
 	if err != nil {
 		return nil, err
 	}
@@ -246,10 +300,22 @@ func CompleteTailorJSON(
 func parseTailorProjection(raw string) (TailorProjection, error) {
 	trimmed := stripJSONCodeFence(raw)
 	if trimmed == "" {
+		slog.Warn("ai tailor returned empty structured output")
 		return TailorProjection{}, ErrInvalidStructuredOutput
 	}
 	var parsed TailorProjection
-	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+	err := json.Unmarshal([]byte(trimmed), &parsed)
+	if err != nil {
+		// Some OpenAI-compatible proxies wrap JSON in brief prose even with json_schema enabled.
+		if start := strings.IndexByte(trimmed, '{'); start >= 0 {
+			if end := strings.LastIndexByte(trimmed, '}'); end > start {
+				candidate := trimmed[start : end+1]
+				err = json.Unmarshal([]byte(candidate), &parsed)
+			}
+		}
+	}
+	if err != nil {
+		slog.Warn("ai tailor structured output parse failed", "raw_len", len(raw), "snippet", trimToRunes(trimmed, 240), "error", err)
 		return TailorProjection{}, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
 	}
 	if parsed.PrioritizedHardSkills == nil {
@@ -472,6 +538,28 @@ func collectCVNumericCorpus(cv *models.CVDocument) string {
 		b.WriteString(derefString(p.Overview))
 		b.WriteByte(' ')
 		b.WriteString(strings.Join(p.Highlights, " "))
+		b.WriteByte(' ')
+	}
+	for _, o := range cv.Organizations.V {
+		b.WriteString(o.Period)
+		b.WriteByte(' ')
+		b.WriteString(o.Description)
+		b.WriteByte(' ')
+		b.WriteString(strings.Join(o.Highlights, " "))
+		b.WriteByte(' ')
+	}
+	for _, edu := range cv.Education.V {
+		b.WriteString(edu.Year)
+		b.WriteByte(' ')
+		b.WriteString(derefString(edu.GPA))
+		b.WriteByte(' ')
+		b.WriteString(strings.Join(edu.Highlights, " "))
+		b.WriteByte(' ')
+	}
+	for _, cert := range cv.Certifications.V {
+		b.WriteString(cert.Name)
+		b.WriteByte(' ')
+		b.WriteString(cert.IssueDate)
 		b.WriteByte(' ')
 	}
 	return b.String()
