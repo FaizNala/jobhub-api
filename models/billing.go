@@ -10,7 +10,8 @@ const (
 	PlanSlugFree = "free"
 	PlanSlugPro  = "pro"
 
-	SubscriptionStatusActive = "active"
+	SubscriptionStatusActive  = "active"
+	SubscriptionStatusExpired = "expired"
 
 	HoldStatusHeld     = "held"
 	HoldStatusSettled  = "settled"
@@ -37,19 +38,26 @@ const (
 	MicroUSDPerCredit int64 = 1000
 )
 
+type PlanEntitlements struct {
+	MaxBaseCVs       int      `json:"max_base_cvs"`
+	AllowedTemplates []string `json:"allowed_templates"`
+	MultiCVMatching  bool     `json:"multi_cv_matching"`
+}
+
 type Plan struct {
-	ID                       int64             `json:"id"`
-	Slug                     string            `json:"slug"`
-	Name                     string            `json:"name"`
-	PriceCents               int64             `json:"price_cents" db:",default"`
-	Currency                 string            `json:"currency" db:",default"`
-	Description              *string           `json:"description"`
-	Features                 db.JSON[[]string] `json:"features"`
-	MonthlyAllowanceMicroUSD int64             `json:"monthly_allowance_micro_usd"`
-	MaxContextTokens         int               `json:"max_context_tokens"`
-	IsActive                 bool              `json:"is_active"`
-	CreatedAt                time.Time         `json:"created_at"`
-	UpdatedAt                time.Time         `json:"updated_at"`
+	ID                       int64                     `json:"id"`
+	Slug                     string                    `json:"slug"`
+	Name                     string                    `json:"name"`
+	PriceCents               int64                     `json:"price_cents" db:",default"`
+	Currency                 string                    `json:"currency" db:",default"`
+	Description              *string                   `json:"description"`
+	Features                 db.JSON[[]string]         `json:"features"`
+	Entitlements             db.JSON[PlanEntitlements] `json:"entitlements"`
+	MonthlyAllowanceMicroUSD int64                     `json:"monthly_allowance_micro_usd"`
+	MaxContextTokens         int                       `json:"max_context_tokens"`
+	IsActive                 bool                      `json:"is_active"`
+	CreatedAt                time.Time                 `json:"created_at"`
+	UpdatedAt                time.Time                 `json:"updated_at"`
 }
 
 type UserSubscription struct {

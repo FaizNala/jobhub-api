@@ -29,7 +29,16 @@ func IsValidPipelineStage(stage string) bool {
 }
 
 func UpsertPipelineItem(ctx context.Context, user *models.User, vacancyID int64, stage string, notes []string) (*models.PipelineItem, bool, error) {
+	return UpsertPipelineItemWithCV(ctx, user, vacancyID, stage, notes, nil)
+}
+
+func UpsertPipelineItemWithCV(ctx context.Context, user *models.User, vacancyID int64, stage string, notes []string, cvDocumentID *int64) (*models.PipelineItem, bool, error) {
 	vacancy, err := model.Find[models.Vacancy](ctx, vacancyID)
+	if err != nil {
+		return nil, false, err
+	}
+
+	resolvedDoc, err := resolvePipelineCV(ctx, user, cvDocumentID, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -47,40 +56,68 @@ func UpsertPipelineItem(ctx context.Context, user *models.User, vacancyID int64,
 
 	if err == nil {
 		mergedNotes := append(existing.Notes.V, cleanNotes...)
-		atsScore := computeBaselineATS(ctx, user, &vacancy)
 		values := db.Values{
-			"stage":     normalizedStage,
-			"notes":     db.NewJSON(mergedNotes),
-			"ats_score": atsScore,
+			"stage": normalizedStage,
+			"notes": db.NewJSON(mergedNotes),
 		}
-		if normalizedStage == models.StageApplied && existing.AppliedDate == nil {
-			applied := date.Now(ctx).Format("Jan 2, 2006")
-			values["applied_date"] = applied
+		if cvDocumentID != nil && *cvDocumentID > 0 {
+			values["cv_document_id"] = *cvDocumentID
+		} else if existing.CVDocumentID == nil && resolvedDoc != nil {
+			values["cv_document_id"] = resolvedDoc.ID
 		}
+		targetDoc := resolvedDoc
+		if targetDoc == nil && existing.CVDocumentID != nil {
+			if owned, oErr := FindOwnedCVDocument(ctx, user, *existing.CVDocumentID); oErr == nil {
+				targetDoc = &owned
+			}
+		}
+
+		if models.IsPreApplyStage(normalizedStage) {
+			score := scoreVacancyWithCVOrProfile(ctx, user, targetDoc, &vacancy)
+			values["ats_score"] = score
+			if existing.AppliedCVSnapshotID != nil {
+				values["applied_cv_snapshot_id"] = nil
+				values["applied_ats_score"] = nil
+			}
+		} else if existing.AppliedCVSnapshotID == nil {
+			applySnapshotFreeze(ctx, user, targetDoc, &vacancy, existing.AppliedDate, values)
+		}
+
 		if updErr := model.Update(ctx, &existing, values); updErr != nil {
 			return nil, false, fmt.Errorf("update pipeline item: %w", updErr)
 		}
-		existing.ATSScore = &atsScore
 		existing.Vacancy = &vacancy
 		return &existing, false, nil
 	}
 
-	var appliedDate *string
-	if normalizedStage == models.StageApplied {
-		formatted := date.Now(ctx).Format("Jan 2, 2006")
-		appliedDate = &formatted
-	}
-
-	atsScore := computeBaselineATS(ctx, user, &vacancy)
-
 	item := models.PipelineItem{
-		UserID:      user.ID,
-		VacancyID:   vacancy.ID,
-		Stage:       normalizedStage,
-		AppliedDate: appliedDate,
-		Notes:       db.NewJSON(cleanNotes),
-		ATSScore:    &atsScore,
+		UserID:    user.ID,
+		VacancyID: vacancy.ID,
+		Stage:     normalizedStage,
+		Notes:     db.NewJSON(cleanNotes),
 	}
+	if resolvedDoc != nil {
+		docID := resolvedDoc.ID
+		item.CVDocumentID = &docID
+	}
+
+	if models.IsPreApplyStage(normalizedStage) {
+		score := scoreVacancyWithCVOrProfile(ctx, user, resolvedDoc, &vacancy)
+		item.ATSScore = &score
+	} else {
+		formatted := date.Now(ctx).Format("Jan 2, 2006")
+		item.AppliedDate = &formatted
+		score := scoreVacancyWithCVOrProfile(ctx, user, resolvedDoc, &vacancy)
+		item.ATSScore = &score
+		item.AppliedATSScore = &score
+		if resolvedDoc != nil {
+			if snap, sErr := CreateOrReuseCVSnapshot(ctx, user, resolvedDoc); sErr == nil && snap != nil {
+				snapID := snap.ID
+				item.AppliedCVSnapshotID = &snapID
+			}
+		}
+	}
+
 	if createErr := model.Create(ctx, &item); createErr != nil {
 		return nil, false, fmt.Errorf("create pipeline item: %w", createErr)
 	}
@@ -91,6 +128,7 @@ func UpsertPipelineItem(ctx context.Context, user *models.User, vacancyID int64,
 
 type PipelineItemPatch struct {
 	Stage             string
+	CVDocumentID      *int64
 	NextInterviewDate *string
 	Note              string
 	EmailDraft        *models.PipelineEmailDraft
@@ -116,7 +154,18 @@ func UpdatePipelineDraft(ctx context.Context, item *models.PipelineItem, draft m
 }
 
 func UpdatePipelineItemFields(ctx context.Context, item *models.PipelineItem, patch PipelineItemPatch) error {
+	user := &models.User{ID: item.UserID}
+	if u, uErr := model.Find[models.User](ctx, item.UserID); uErr == nil {
+		user = &u
+	}
+
 	values := db.Values{}
+	if patch.CVDocumentID != nil && *patch.CVDocumentID > 0 {
+		if _, err := FindOwnedCVDocument(ctx, user, *patch.CVDocumentID); err != nil {
+			return err
+		}
+		values["cv_document_id"] = *patch.CVDocumentID
+	}
 
 	nextStage := strings.TrimSpace(patch.Stage)
 	if nextStage != "" {
@@ -124,7 +173,30 @@ func UpdatePipelineItemFields(ctx context.Context, item *models.PipelineItem, pa
 			return fmt.Errorf("invalid pipeline stage %q", nextStage)
 		}
 		values["stage"] = nextStage
-		if nextStage == models.StageApplied && item.AppliedDate == nil {
+
+		vacancy, vErr := model.Find[models.Vacancy](ctx, item.VacancyID)
+		var vacancyPtr *models.Vacancy
+		if vErr == nil {
+			vacancyPtr = &vacancy
+		}
+
+		if models.IsPreApplyStage(nextStage) {
+			// Un-apply: release snapshot freeze and refresh live ATS score.
+			if item.AppliedCVSnapshotID != nil || item.AppliedATSScore != nil {
+				values["applied_cv_snapshot_id"] = nil
+				values["applied_ats_score"] = nil
+			}
+			if vacancyPtr != nil {
+				doc, _ := resolvePipelineCV(ctx, user, patch.CVDocumentID, item.CVDocumentID)
+				values["ats_score"] = scoreVacancyWithCVOrProfile(ctx, user, doc, vacancyPtr)
+			}
+		} else if item.AppliedCVSnapshotID == nil && vacancyPtr != nil {
+			doc, _ := resolvePipelineCV(ctx, user, patch.CVDocumentID, item.CVDocumentID)
+			if doc != nil && item.CVDocumentID == nil && patch.CVDocumentID == nil {
+				values["cv_document_id"] = doc.ID
+			}
+			applySnapshotFreeze(ctx, user, doc, vacancyPtr, item.AppliedDate, values)
+		} else if item.AppliedDate == nil {
 			values["applied_date"] = date.Now(ctx).Format("Jan 2, 2006")
 		}
 	}
@@ -164,11 +236,15 @@ func TransitionPipelineStage(ctx context.Context, item *models.PipelineItem, sta
 	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{Stage: stage})
 }
 
+func TransitionPipelineStageWithCV(ctx context.Context, item *models.PipelineItem, stage string, cvDocumentID *int64) error {
+	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{Stage: stage, CVDocumentID: cvDocumentID})
+}
+
 func AppendPipelineNote(ctx context.Context, item *models.PipelineItem, rawNote string) error {
 	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{Note: rawNote})
 }
 
-// RefreshPipelineScores recomputes live baseline ATS scores against the user's latest CV profile.
+// RefreshPipelineScores recomputes live baseline ATS scores only for pre-apply items with no frozen snapshot.
 func RefreshPipelineScores(ctx context.Context, user *models.User, items []models.PipelineItem) {
 	if len(items) == 0 || user == nil {
 		return
@@ -177,14 +253,78 @@ func RefreshPipelineScores(ctx context.Context, user *models.User, items []model
 	if err != nil {
 		return
 	}
-	candidate := profileToSnapshot(profile)
+	primaryCandidate := profileToSnapshot(profile)
+	cvCache := make(map[int64]ats.CandidateSnapshot)
+
 	for i := range items {
 		if items[i].Vacancy == nil {
 			continue
 		}
+		if items[i].AppliedCVSnapshotID != nil || !models.IsPreApplyStage(items[i].Stage) {
+			if items[i].AppliedATSScore != nil {
+				frozen := *items[i].AppliedATSScore
+				items[i].ATSScore = &frozen
+			}
+			continue
+		}
+		candidate := primaryCandidate
+		if items[i].CVDocumentID != nil && *items[i].CVDocumentID > 0 {
+			docID := *items[i].CVDocumentID
+			if cached, ok := cvCache[docID]; ok {
+				candidate = cached
+			} else if doc, dErr := FindOwnedCVDocument(ctx, user, docID); dErr == nil {
+				snap := cvDocumentToSnapshot(&doc, nil)
+				cvCache[docID] = snap
+				candidate = snap
+			}
+		}
 		score := ats.ScoreMatch(candidate, vacancyToSnapshot(items[i].Vacancy)).Score
 		items[i].ATSScore = &score
 	}
+}
+
+func applySnapshotFreeze(
+	ctx context.Context,
+	user *models.User,
+	doc *models.CVDocument,
+	vacancy *models.Vacancy,
+	existingAppliedDate *string,
+	values db.Values,
+) {
+	if existingAppliedDate == nil {
+		values["applied_date"] = date.Now(ctx).Format("Jan 2, 2006")
+	}
+	score := scoreVacancyWithCVOrProfile(ctx, user, doc, vacancy)
+	values["ats_score"] = score
+	values["applied_ats_score"] = score
+	if doc != nil {
+		if snap, err := CreateOrReuseCVSnapshot(ctx, user, doc); err == nil && snap != nil {
+			values["applied_cv_snapshot_id"] = snap.ID
+		}
+	}
+}
+
+func resolvePipelineCV(ctx context.Context, user *models.User, explicitID, existingID *int64) (*models.CVDocument, error) {
+	if explicitID != nil && *explicitID > 0 {
+		doc, err := FindOwnedCVDocument(ctx, user, *explicitID)
+		if err != nil {
+			return nil, err
+		}
+		return &doc, nil
+	}
+	if existingID != nil && *existingID > 0 {
+		if doc, err := FindOwnedCVDocument(ctx, user, *existingID); err == nil {
+			return &doc, nil
+		}
+	}
+	return findPrimaryCVDocument(ctx, user.ID)
+}
+
+func scoreVacancyWithCVOrProfile(ctx context.Context, user *models.User, doc *models.CVDocument, vacancy *models.Vacancy) int {
+	if doc != nil {
+		return ats.ScoreMatch(cvDocumentToSnapshot(doc, nil), vacancyToSnapshot(vacancy)).Score
+	}
+	return computeBaselineATS(ctx, user, vacancy)
 }
 
 func loadVacancyRelation(ctx context.Context, item *models.PipelineItem) error {

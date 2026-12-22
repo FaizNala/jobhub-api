@@ -3,15 +3,57 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
 func IsHunterReadTool(name string) bool {
 	switch strings.TrimSpace(name) {
-	case "get_cv_profile", "list_tracked_jobs", "get_vacancy_detail", "score_ats_match":
+	case "get_cv_profile", "list_cv_documents", "get_cv_document", "list_tracked_jobs", "get_vacancy_detail", "score_ats_match":
 		return true
 	default:
 		return false
+	}
+}
+
+// ParseTypedHandleID parses either a prefixed handle (e.g. "cv_42") or a plain numeric ID,
+// rejecting mismatched prefixes so LLM calls never cross entity types.
+func ParseTypedHandleID(raw any, expectedPrefix string) (int64, error) {
+	switch v := raw.(type) {
+	case float64:
+		if v <= 0 || v != float64(int64(v)) {
+			return 0, ErrInvalidStructuredOutput
+		}
+		return int64(v), nil
+	case int64:
+		if v <= 0 {
+			return 0, ErrInvalidStructuredOutput
+		}
+		return v, nil
+	case int:
+		if v <= 0 {
+			return 0, ErrInvalidStructuredOutput
+		}
+		return int64(v), nil
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return 0, ErrInvalidStructuredOutput
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.Contains(lower, "_") {
+			if expectedPrefix != "" && !strings.HasPrefix(lower, expectedPrefix) {
+				return 0, ErrInvalidStructuredOutput
+			}
+			lower = strings.TrimPrefix(lower, expectedPrefix)
+		}
+		id, err := strconv.ParseInt(lower, 10, 64)
+		if err != nil || id <= 0 {
+			return 0, ErrInvalidStructuredOutput
+		}
+		return id, nil
+	default:
+		return 0, ErrInvalidStructuredOutput
 	}
 }
 
@@ -97,23 +139,92 @@ func ParseHunterListTrackedArgs(raw string) HunterListTrackedArgs {
 }
 
 func ParseHunterVacancyIDArgs(raw string) (HunterVacancyIDArgs, error) {
-	var parsed HunterVacancyIDArgs
-	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
 		return HunterVacancyIDArgs{}, err
 	}
-	if parsed.VacancyID <= 0 {
-		return HunterVacancyIDArgs{}, ErrInvalidStructuredOutput
+	vacID, err := parseHandleFromMap(m, "vac_", "vacancy_handle", "vacancy_id")
+	if err != nil {
+		return HunterVacancyIDArgs{}, err
 	}
-	return parsed, nil
+	out := HunterVacancyIDArgs{VacancyID: vacID}
+	if cvID, cvErr := parseHandleFromMap(m, "cv_", "cv_handle", "cv_document_id"); cvErr == nil {
+		out.CVDocumentID = cvID
+	}
+	return out, nil
+}
+
+func ParseHunterCVDocumentIDArgs(raw string) (HunterCVDocumentIDArgs, error) {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
+		return HunterCVDocumentIDArgs{}, err
+	}
+	cvID, err := parseHandleFromMap(m, "cv_", "cv_handle", "cv_document_id")
+	if err != nil {
+		return HunterCVDocumentIDArgs{}, err
+	}
+	return HunterCVDocumentIDArgs{CVDocumentID: cvID}, nil
+}
+
+func ParseHunterCVDocumentPatchArgs(raw string) (HunterCVDocumentPatch, error) {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
+		return HunterCVDocumentPatch{}, err
+	}
+	cvID, err := parseHandleFromMap(m, "cv_", "cv_handle", "cv_document_id")
+	if err != nil {
+		return HunterCVDocumentPatch{}, err
+	}
+	var patch HunterCVDocumentPatch
+	if err := unmarshalCleanedJSON(raw, &patch); err != nil {
+		return HunterCVDocumentPatch{}, err
+	}
+	patch.CVDocumentID = cvID
+	if strings.EqualFold(strings.TrimSpace(patch.Mode), "replace") {
+		patch.Mode = "replace"
+	} else {
+		patch.Mode = "merge"
+	}
+	patch.Title = trimToRunes(patch.Title, 255)
+	patch.TargetRole = trimToRunes(patch.TargetRole, 255)
+	patch.Headline = trimToRunes(patch.Headline, 255)
+	patch.Summary = trimToRunes(patch.Summary, 5000)
+	return patch, nil
+}
+
+func ParseHunterTailorCVArgs(raw string) (HunterTailorCVArgs, error) {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
+		return HunterTailorCVArgs{}, err
+	}
+	vacID, err := parseHandleFromMap(m, "vac_", "vacancy_handle", "vacancy_id")
+	if err != nil {
+		return HunterTailorCVArgs{}, err
+	}
+	out := HunterTailorCVArgs{VacancyID: vacID}
+	if srcID, sErr := parseHandleFromMap(m, "cv_", "source_cv_handle", "source_cv_document_id", "source_cv_id"); sErr == nil {
+		out.SourceCVID = srcID
+	}
+	if inst, ok := m["instructions"].(string); ok {
+		out.Instructions = trimToRunes(inst, 400)
+	}
+	return out, nil
 }
 
 func ParseHunterTrackerAddArgs(raw string) (HunterTrackerAddArgs, error) {
-	var parsed HunterTrackerAddArgs
-	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
 		return HunterTrackerAddArgs{}, err
 	}
-	if parsed.VacancyID <= 0 {
-		return HunterTrackerAddArgs{}, ErrInvalidStructuredOutput
+	vacID, err := parseHandleFromMap(m, "vac_", "vacancy_handle", "vacancy_id")
+	if err != nil {
+		return HunterTrackerAddArgs{}, err
+	}
+	var parsed HunterTrackerAddArgs
+	_ = unmarshalCleanedJSON(raw, &parsed)
+	parsed.VacancyID = vacID
+	if cvID, cvErr := parseHandleFromMap(m, "cv_", "cv_handle", "cv_document_id"); cvErr == nil {
+		parsed.CVDocumentID = cvID
 	}
 	parsed.Stage = strings.ToLower(strings.TrimSpace(parsed.Stage))
 	parsed.Note = trimToRunes(parsed.Note, 500)
@@ -121,13 +232,17 @@ func ParseHunterTrackerAddArgs(raw string) (HunterTrackerAddArgs, error) {
 }
 
 func ParseHunterTrackerUpdateArgs(raw string) (HunterTrackerUpdateArgs, error) {
-	var parsed HunterTrackerUpdateArgs
-	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
 		return HunterTrackerUpdateArgs{}, err
 	}
-	if parsed.PipelineItemID <= 0 {
-		return HunterTrackerUpdateArgs{}, ErrInvalidStructuredOutput
+	pipeID, err := parseHandleFromMap(m, "pipe_", "pipeline_handle", "pipeline_item_id")
+	if err != nil {
+		return HunterTrackerUpdateArgs{}, err
 	}
+	var parsed HunterTrackerUpdateArgs
+	_ = unmarshalCleanedJSON(raw, &parsed)
+	parsed.PipelineItemID = pipeID
 	parsed.Stage = strings.ToLower(strings.TrimSpace(parsed.Stage))
 	parsed.Note = trimToRunes(parsed.Note, 500)
 	if parsed.EmailDraft != nil {
@@ -139,14 +254,28 @@ func ParseHunterTrackerUpdateArgs(raw string) (HunterTrackerUpdateArgs, error) {
 }
 
 func ParseHunterTrackerRemoveArgs(raw string) (HunterTrackerRemoveArgs, error) {
-	var parsed HunterTrackerRemoveArgs
-	if err := unmarshalCleanedJSON(raw, &parsed); err != nil {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
 		return HunterTrackerRemoveArgs{}, err
 	}
-	if parsed.PipelineItemID <= 0 {
-		return HunterTrackerRemoveArgs{}, ErrInvalidStructuredOutput
+	pipeID, err := parseHandleFromMap(m, "pipe_", "pipeline_handle", "pipeline_item_id")
+	if err != nil {
+		return HunterTrackerRemoveArgs{}, err
 	}
-	return parsed, nil
+	return HunterTrackerRemoveArgs{PipelineItemID: pipeID}, nil
+}
+
+func parseHandleFromMap(m map[string]any, prefix string, keys ...string) (int64, error) {
+	for _, key := range keys {
+		raw, exists := m[key]
+		if !exists || raw == nil {
+			continue
+		}
+		if id, err := ParseTypedHandleID(raw, prefix); err == nil {
+			return id, nil
+		}
+	}
+	return 0, ErrInvalidStructuredOutput
 }
 
 func parseHunterCVPatchJSON(raw string) (HunterCVPatch, error) {
@@ -258,6 +387,72 @@ func buildHunterToolDefinitions() []map[string]any {
 		{
 			"type": "function",
 			"function": map[string]any{
+				"name":        "list_cv_documents",
+				"description": "List all active Role CVs and Tailored CVs owned by the user with typed handles (cv_<id>).",
+				"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "get_cv_document",
+				"description": "Load full JSON content of a specific CV document by cv_handle (e.g. cv_42).",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"cv_handle"},
+					"properties": map[string]any{
+						"cv_handle": map[string]any{"type": "string", "description": "Typed CV handle like cv_42."},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "update_cv_document",
+				"description": "Update a specific CV document by cv_handle (e.g. cv_42) without modifying other CVs.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"cv_handle"},
+					"properties": map[string]any{
+						"cv_handle":                map[string]any{"type": "string", "description": "Typed CV handle like cv_42."},
+						"mode":                     map[string]any{"type": "string", "enum": []string{"merge", "replace"}},
+						"title":                    map[string]any{"type": "string"},
+						"target_role":              map[string]any{"type": "string"},
+						"headline":                 map[string]any{"type": "string"},
+						"summary":                  map[string]any{"type": "string"},
+						"salary_min_override":      map[string]any{"type": "integer"},
+						"workplace_types_override": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"hard_skills":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"soft_skills":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"experiences":              map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+						"projects":                 map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+						"organizations":            map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+						"education":                map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+						"certifications":           map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "tailor_cv_for_vacancy",
+				"description": "Generate or refresh a grounded, verified tailored CV for a target vacancy derived from a base Role CV.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"vacancy_handle"},
+					"properties": map[string]any{
+						"vacancy_handle":   map[string]any{"type": "string", "description": "Target vacancy handle like vac_109."},
+						"source_cv_handle": map[string]any{"type": "string", "description": "Optional base Role CV handle like cv_42."},
+						"instructions":     map[string]any{"type": "string", "description": "Optional tailoring emphasis (max 400 chars)."},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
 				"name":        "list_tracked_jobs",
 				"description": "List or search job applications currently saved in the user's Tracker.",
 				"parameters": map[string]any{
@@ -290,12 +485,13 @@ func buildHunterToolDefinitions() []map[string]any {
 			"type": "function",
 			"function": map[string]any{
 				"name":        "score_ats_match",
-				"description": "Compute exact ATS match score, matched keywords, and missing keywords for a vacancy_id against the candidate's CV Studio profile.",
+				"description": "Compute exact ATS match score, matched keywords, and missing keywords for a vacancy against the active or specified CV handle.",
 				"parameters": map[string]any{
 					"type":     "object",
 					"required": []string{"vacancy_id"},
 					"properties": map[string]any{
 						"vacancy_id": map[string]any{"type": "integer"},
+						"cv_handle":  map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
 					},
 				},
 			},
@@ -453,6 +649,7 @@ func buildHunterToolDefinitions() []map[string]any {
 					"required": []string{"vacancy_id"},
 					"properties": map[string]any{
 						"vacancy_id": map[string]any{"type": "integer"},
+						"cv_handle":  map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
 						"stage": map[string]any{
 							"type": "string",
 							"enum": []string{"scouted", "shortlisted", "applied", "interviewing", "offered", "rejected"},

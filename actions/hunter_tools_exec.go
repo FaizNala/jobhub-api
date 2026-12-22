@@ -22,6 +22,7 @@ type hunterExecState struct {
 	cvUpdateSummary string
 	actionSummaries []string
 	mutated         map[string]bool
+	extraUsage      ai.CompletionUsage
 }
 
 type hunterStepPusher func(id, label, status string, meta map[string]any) error
@@ -65,6 +66,18 @@ func executeOneHunterToolCall(
 	callbacks HunterStreamCallbacks,
 ) (string, error) {
 	switch tc.Name {
+	case "list_cv_documents":
+		return executeHunterListCVDocuments(prep, idx, pushStep)
+
+	case "get_cv_document":
+		return executeHunterGetCVDocument(prep, idx, tc, pushStep)
+
+	case "update_cv_document":
+		return executeHunterUpdateCVDocument(ctx, prep, state, tc, pushStep)
+
+	case "tailor_cv_for_vacancy":
+		return executeHunterTailorCV(ctx, prep, state, tc, pushStep)
+
 	case "get_cv_profile":
 		stepID := fmt.Sprintf("step-read-cv-%d", idx)
 		if err := pushStep(stepID, "Reading CV Studio dossier", models.HunterStepRunning, nil); err != nil {
@@ -125,7 +138,13 @@ func executeOneHunterToolCall(
 		if err != nil {
 			return marshalToolError("vacancy not found"), nil
 		}
-		res := ats.ScoreMatch(profileToSnapshot(prep.Profile), vacancyToSnapshot(&vacancy))
+		candidateSnap := profileToSnapshot(prep.Profile)
+		if args.CVDocumentID > 0 {
+			if doc, ok := prep.CVsByID[args.CVDocumentID]; ok {
+				candidateSnap = cvDocumentToSnapshot(doc, nil)
+			}
+		}
+		res := ats.ScoreMatch(candidateSnap, vacancyToSnapshot(&vacancy))
 		if err := pushStep(stepID, fmt.Sprintf("ATS match: %d%% for %s", res.Score, vacancy.Company), models.HunterStepCompleted, nil); err != nil {
 			return "", err
 		}
@@ -217,7 +236,15 @@ func executeOneHunterToolCall(
 		if args.Note != "" {
 			notes = []string{args.Note}
 		}
-		item, created, err := UpsertPipelineItem(ctx, prep.User, args.VacancyID, stage, notes)
+		var cvIDPtr *int64
+		if args.CVDocumentID > 0 {
+			id := args.CVDocumentID
+			cvIDPtr = &id
+		} else if prep.ActiveCVID > 0 {
+			id := prep.ActiveCVID
+			cvIDPtr = &id
+		}
+		item, created, err := UpsertPipelineItemWithCV(ctx, prep.User, args.VacancyID, stage, notes, cvIDPtr)
 		if err != nil {
 			return marshalToolError("unable to add vacancy to tracker"), nil
 		}
@@ -543,6 +570,9 @@ func refreshPersistedPipelineScores(ctx context.Context, user *models.User, prof
 	candidate := profileToSnapshot(profile)
 	for i := range items {
 		if items[i].Vacancy == nil {
+			continue
+		}
+		if items[i].AppliedCVSnapshotID != nil || !models.IsPreApplyStage(items[i].Stage) {
 			continue
 		}
 		score := ats.ScoreMatch(candidate, vacancyToSnapshot(items[i].Vacancy)).Score

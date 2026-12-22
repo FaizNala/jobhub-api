@@ -57,19 +57,34 @@ func TestVacanciesCanBeListedWithFiltersAndShown(t *testing.T) {
 
 func TestVacancyMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
 	client := tests.New(t)
-	token := issueVacanciesTestToken(client, "vacancies-owner@example.com")
+	regularToken := issueVacanciesTestToken(client, "vacancies-user@example.com")
+	adminToken := issueVacanciesTestToken(client, "vacancies-admin@example.com")
+
+	if _, err := db.Table("users").WhereEq("email", "vacancies-admin@example.com").Update(client.Context(), db.Values{"is_admin": true}); err != nil {
+		t.Fatalf("promote admin user: %v", err)
+	}
 
 	client.PostJSON("/api/v1/vacancies", map[string]any{
 		"title": "Go Engineer",
 	}).AssertUnauthorized()
 
-	client.WithToken(token).PostJSON("/api/v1/vacancies", map[string]any{
+	client.WithToken(regularToken).PostJSON("/api/v1/vacancies", map[string]any{
+		"title":           "Unauthorized Go Engineer",
+		"company":         "EvilCorp",
+		"location":        "Remote",
+		"workplace_type":  models.WorkplaceRemote,
+		"employment_type": models.EmploymentFullTime,
+		"salary":          "$190k/yr",
+		"category":        "tech",
+	}).AssertForbidden()
+
+	client.WithToken(adminToken).PostJSON("/api/v1/vacancies", map[string]any{
 		"title":           "",
 		"workplace_type":  "InvalidType",
 		"employment_type": "Part-time",
 	}).AssertUnprocessable().AssertInvalid("title", "workplace_type")
 
-	createdRes := client.WithToken(token).PostJSON("/api/v1/vacancies", map[string]any{
+	createdRes := client.WithToken(adminToken).PostJSON("/api/v1/vacancies", map[string]any{
 		"title":           "Staff Go Engineer",
 		"company":         "Stripe",
 		"location":        "Remote",
@@ -88,7 +103,12 @@ func TestVacancyMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
 	}
 	created := createdRes.JSON[envelope]().Data
 
-	client.WithToken(token).PutJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), map[string]any{
+	client.WithToken(regularToken).PutJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), map[string]any{
+		"title": "Tampered",
+	}).AssertForbidden()
+	client.WithToken(regularToken).DeleteJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), nil).AssertForbidden()
+
+	client.WithToken(adminToken).PutJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), map[string]any{
 		"title":  "Principal Go Engineer",
 		"salary": "$220k/yr",
 	}).AssertOK().
@@ -100,7 +120,7 @@ func TestVacancyMutationsRequireAuthenticationAndPersistCRUD(t *testing.T) {
 		"title": "Principal Go Engineer",
 	})
 
-	client.WithToken(token).DeleteJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), nil).AssertNoContent()
+	client.WithToken(adminToken).DeleteJSON(fmt.Sprintf("/api/v1/vacancies/%d", created.ID), nil).AssertNoContent()
 	client.AssertDatabaseMissing("vacancies", db.Values{"id": created.ID})
 }
 

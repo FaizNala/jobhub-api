@@ -696,6 +696,302 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1/cv/documents": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "List CV documents",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.CVDocumentListResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Create a base CV document",
+                "parameters": [
+                    {
+                        "description": "Base CV payload",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cv.StoreDocumentInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/cv.CVDocumentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/cv/documents/{document}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Show a CV document",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "CV document ID",
+                        "name": "document",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.CVDocumentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Update a CV document",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "CV document ID",
+                        "name": "document",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to update",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cv.UpdateDocumentInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.CVDocumentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Archive a CV document",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "CV document ID",
+                        "name": "document",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/cv/documents/{document}/set-primary": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Set primary CV document",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "CV document ID",
+                        "name": "document",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.CVDocumentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/cv/profile": {
             "get": {
                 "produces": [
@@ -764,6 +1060,131 @@ const docTemplate = `{
                         "description": "Unprocessable Entity",
                         "schema": {
                             "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/cv/snapshots/{snapshot}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Show a CV snapshot",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "CV snapshot ID",
+                        "name": "snapshot",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.CVSnapshotResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/cv/tailor": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "CV Studio"
+                ],
+                "summary": "Tailor a CV for a target vacancy",
+                "parameters": [
+                    {
+                        "description": "Tailoring parameters",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/cv.TailorInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/cv.TailorExecutionResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/cv.TailorExecutionResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
                         }
                     }
                 },
@@ -950,6 +1371,61 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            },
+            "patch": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Hunter Agent"
+                ],
+                "summary": "Update Hunter session focus",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID",
+                        "name": "session",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Focus context update",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/hunter.UpdateSessionInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/hunter.SessionResponse"
+                        }
                     },
                     "401": {
                         "description": "Unauthorized",
@@ -1598,6 +2074,69 @@ const docTemplate = `{
                 ]
             }
         },
+        "/v1/pipeline/{item}/draft": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Pipeline"
+                ],
+                "summary": "Update pipeline item email draft",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pipeline item ID",
+                        "name": "item",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Email draft fields",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.DraftInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pipeline.PipelineItemResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/pipeline/{item}/notes": {
             "post": {
                 "consumes": [
@@ -1766,6 +2305,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
+                        "description": "Optional owned CV document ID to score and apply workplace overrides",
+                        "name": "cv_document_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
                         "description": "Max items (1-100)",
                         "name": "limit",
                         "in": "query"
@@ -1782,6 +2327,12 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/vacancies.VacanciesResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
                         }
                     }
                 }
@@ -1825,6 +2376,62 @@ const docTemplate = `{
                         "description": "Unprocessable Entity",
                         "schema": {
                             "$ref": "#/definitions/system.ValidationErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/v1/vacancies/daily-deck": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Vacancies"
+                ],
+                "summary": "Get personalized Daily Match Deck",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Max items (1-50, default 20)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Optional owned CV document ID to scope matches",
+                        "name": "cv_document_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include vacancies already saved in pipeline",
+                        "name": "include_tracked",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/vacancies.DailyDeckResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/system.ErrorResponse"
                         }
                     }
                 },
@@ -2062,11 +2669,121 @@ const docTemplate = `{
                 }
             }
         },
+        "actions.CVDocumentListResult": {
+            "type": "object",
+            "properties": {
+                "active_base_count": {
+                    "type": "integer"
+                },
+                "active_tailored_count": {
+                    "type": "integer"
+                },
+                "documents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CVDocument"
+                    }
+                },
+                "effective_discovery_roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "entitlements": {
+                    "$ref": "#/definitions/actions.ResolvedEntitlements"
+                },
+                "role_coverage": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/actions.RoleCoverageEntry"
+                    }
+                }
+            }
+        },
+        "actions.CVTailorExecution": {
+            "type": "object",
+            "properties": {
+                "ats_after": {
+                    "$ref": "#/definitions/ats.MatchResult"
+                },
+                "ats_before": {
+                    "$ref": "#/definitions/ats.MatchResult"
+                },
+                "cost_micro_usd": {
+                    "type": "integer"
+                },
+                "cv_document": {
+                    "$ref": "#/definitions/models.CVDocument"
+                },
+                "model_used": {
+                    "type": "string"
+                },
+                "report": {
+                    "$ref": "#/definitions/ai.TailorVerificationReport"
+                },
+                "subscription": {
+                    "$ref": "#/definitions/actions.SubscriptionView"
+                },
+                "updated": {
+                    "type": "boolean"
+                },
+                "wallet": {
+                    "$ref": "#/definitions/actions.WalletView"
+                }
+            }
+        },
+        "actions.DailyDeckCVSummary": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "is_primary": {
+                    "type": "boolean"
+                },
+                "matched_count": {
+                    "type": "integer"
+                },
+                "target_role": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "actions.DailyDeckResult": {
+            "type": "object",
+            "properties": {
+                "active_cvs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/actions.DailyDeckCVSummary"
+                    }
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Vacancy"
+                    }
+                },
+                "multi_cv_enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "actions.HunterExecutionOutcome": {
             "type": "object",
             "properties": {
                 "message": {
                     "$ref": "#/definitions/models.HunterMessage"
+                },
+                "mutated": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "session": {
                     "$ref": "#/definitions/models.HunterSession"
@@ -2141,6 +2858,52 @@ const docTemplate = `{
                 }
             }
         },
+        "actions.ResolvedEntitlements": {
+            "type": "object",
+            "properties": {
+                "allowed_templates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "effective_plan_slug": {
+                    "type": "string"
+                },
+                "is_pro": {
+                    "type": "boolean"
+                },
+                "max_base_cvs": {
+                    "type": "integer"
+                },
+                "max_context_tokens": {
+                    "type": "integer"
+                },
+                "multi_cv_matching": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "actions.RoleCoverageEntry": {
+            "type": "object",
+            "properties": {
+                "covered_by_cv_id": {
+                    "type": "integer"
+                },
+                "covered_by_title": {
+                    "type": "string"
+                },
+                "is_fallback": {
+                    "type": "boolean"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
         "actions.SubscriptionView": {
             "type": "object",
             "properties": {
@@ -2149,6 +2912,12 @@ const docTemplate = `{
                 },
                 "current_period_start": {
                     "type": "string"
+                },
+                "effective_plan_slug": {
+                    "type": "string"
+                },
+                "entitlements": {
+                    "$ref": "#/definitions/actions.ResolvedEntitlements"
                 },
                 "max_context_tokens": {
                     "type": "integer"
@@ -2207,6 +2976,35 @@ const docTemplate = `{
                 },
                 "topup_balance_micro_usd": {
                     "type": "integer"
+                }
+            }
+        },
+        "ai.TailorVerificationReport": {
+            "type": "object",
+            "properties": {
+                "dropped_unknown_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rationale": {
+                    "type": "string"
+                },
+                "suggested_skills_to_confirm": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "unverified_claims": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "verified": {
+                    "type": "boolean"
                 }
             }
         },
@@ -2436,6 +3234,9 @@ const docTemplate = `{
         "cv.AuditInput": {
             "type": "object",
             "properties": {
+                "cv_document_id": {
+                    "type": "integer"
+                },
                 "idempotency_key": {
                     "type": "string"
                 },
@@ -2452,9 +3253,36 @@ const docTemplate = `{
                 }
             }
         },
+        "cv.CVDocumentListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/actions.CVDocumentListResult"
+                }
+            }
+        },
+        "cv.CVDocumentResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.CVDocument"
+                }
+            }
+        },
+        "cv.CVSnapshotResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/models.CVSnapshot"
+                }
+            }
+        },
         "cv.CalculateInput": {
             "type": "object",
             "properties": {
+                "cv_document_id": {
+                    "type": "integer"
+                },
                 "job_id": {
                     "type": "integer"
                 },
@@ -2474,6 +3302,182 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/models.CandidateProfile"
+                }
+            }
+        },
+        "cv.StoreDocumentInput": {
+            "type": "object",
+            "properties": {
+                "certifications": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CertificationItem"
+                    }
+                },
+                "contact_override": {
+                    "$ref": "#/definitions/models.CVContactOverride"
+                },
+                "education": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EducationItem"
+                    }
+                },
+                "experiences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.WorkExperience"
+                    }
+                },
+                "hard_skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "headline": {
+                    "type": "string"
+                },
+                "include_in_matching": {
+                    "type": "boolean"
+                },
+                "organizations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.OrganizationItem"
+                    }
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.ProjectItem"
+                    }
+                },
+                "salary_min_override": {
+                    "type": "integer"
+                },
+                "seniority": {
+                    "type": "string"
+                },
+                "skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "soft_skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "target_role": {
+                    "type": "string"
+                },
+                "template_id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "workplace_types_override": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "cv.TailorExecutionResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/actions.CVTailorExecution"
+                }
+            }
+        },
+        "cv.TailorInput": {
+            "type": "object",
+            "properties": {
+                "custom_instructions": {
+                    "type": "string"
+                },
+                "idempotency_key": {
+                    "type": "string"
+                },
+                "job_id": {
+                    "type": "integer"
+                },
+                "source_cv_id": {
+                    "type": "integer"
+                },
+                "vacancy_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "cv.UpdateDocumentInput": {
+            "type": "object",
+            "properties": {
+                "certifications": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_CertificationItem"
+                },
+                "contact_override": {
+                    "$ref": "#/definitions/validation.Sometimes-models_CVContactOverride"
+                },
+                "education": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_EducationItem"
+                },
+                "experiences": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_WorkExperience"
+                },
+                "hard_skills": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "headline": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "include_in_matching": {
+                    "$ref": "#/definitions/validation.Sometimes-bool"
+                },
+                "organizations": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_OrganizationItem"
+                },
+                "projects": {
+                    "$ref": "#/definitions/validation.Sometimes-array_models_ProjectItem"
+                },
+                "salary_min_override": {
+                    "$ref": "#/definitions/validation.Sometimes-int64"
+                },
+                "seniority": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "skills": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "soft_skills": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
+                },
+                "summary": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "target_role": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "template_id": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "title": {
+                    "$ref": "#/definitions/validation.Sometimes-string"
+                },
+                "version": {
+                    "$ref": "#/definitions/validation.Sometimes-int"
+                },
+                "workplace_types_override": {
+                    "$ref": "#/definitions/validation.Sometimes-array_string"
                 }
             }
         },
@@ -2645,6 +3649,32 @@ const docTemplate = `{
                 }
             }
         },
+        "db.JSON-models_CVContactOverride": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.CVContactOverride"
+                        }
+                    ]
+                }
+            }
+        },
+        "db.JSON-models_CVSnapshotPayload": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.CVSnapshotPayload"
+                        }
+                    ]
+                }
+            }
+        },
         "db.JSON-models_ContactInfo": {
             "type": "object",
             "properties": {
@@ -2653,6 +3683,32 @@ const docTemplate = `{
                     "allOf": [
                         {
                             "$ref": "#/definitions/models.ContactInfo"
+                        }
+                    ]
+                }
+            }
+        },
+        "db.JSON-models_HunterMessageContext": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.HunterMessageContext"
+                        }
+                    ]
+                }
+            }
+        },
+        "db.JSON-models_HunterSessionFocus": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.HunterSessionFocus"
                         }
                     ]
                 }
@@ -2671,9 +3727,38 @@ const docTemplate = `{
                 }
             }
         },
+        "db.JSON-models_PipelineEmailDraft": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.PipelineEmailDraft"
+                        }
+                    ]
+                }
+            }
+        },
+        "db.JSON-models_PlanEntitlements": {
+            "type": "object",
+            "properties": {
+                "v": {
+                    "description": "V is the underlying Go value stored as JSON.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.PlanEntitlements"
+                        }
+                    ]
+                }
+            }
+        },
         "hunter.CreateSessionInput": {
             "type": "object",
             "properties": {
+                "focus_context": {
+                    "$ref": "#/definitions/models.HunterSessionFocus"
+                },
                 "title": {
                     "type": "string"
                 }
@@ -2693,16 +3778,25 @@ const docTemplate = `{
         "hunter.PromptInput": {
             "type": "object",
             "properties": {
+                "cv_document_id": {
+                    "type": "integer"
+                },
                 "file": {
                     "$ref": "#/definitions/web.Upload"
                 },
                 "idempotency_key": {
                     "type": "string"
                 },
+                "pipeline_item_id": {
+                    "type": "integer"
+                },
                 "prompt": {
                     "type": "string"
                 },
                 "session_id": {
+                    "type": "integer"
+                },
+                "vacancy_id": {
                     "type": "integer"
                 }
             }
@@ -2734,6 +3828,17 @@ const docTemplate = `{
                 }
             }
         },
+        "hunter.UpdateSessionInput": {
+            "type": "object",
+            "properties": {
+                "clear_focus": {
+                    "type": "boolean"
+                },
+                "focus_context": {
+                    "$ref": "#/definitions/models.HunterSessionFocus"
+                }
+            }
+        },
         "models.CVAudit": {
             "type": "object",
             "properties": {
@@ -2748,6 +3853,12 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "cv_document_id": {
+                    "type": "integer"
+                },
+                "cv_version": {
+                    "type": "integer"
                 },
                 "hold_id": {
                     "type": "integer"
@@ -2829,6 +3940,245 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "suggested": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.CVContactOverride": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "github": {
+                    "type": "string"
+                },
+                "linkedin": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "phone": {
+                    "type": "string"
+                },
+                "portfolio": {
+                    "type": "string"
+                },
+                "show_github": {
+                    "type": "boolean"
+                },
+                "show_portfolio": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "models.CVDocument": {
+            "type": "object",
+            "properties": {
+                "archived_at": {
+                    "type": "string"
+                },
+                "certifications": {
+                    "$ref": "#/definitions/db.JSON-array_models_CertificationItem"
+                },
+                "contact_override": {
+                    "$ref": "#/definitions/db.JSON-models_CVContactOverride"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "education": {
+                    "$ref": "#/definitions/db.JSON-array_models_EducationItem"
+                },
+                "experiences": {
+                    "$ref": "#/definitions/db.JSON-array_models_WorkExperience"
+                },
+                "hard_skills": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "headline": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "include_in_matching": {
+                    "type": "boolean"
+                },
+                "is_primary": {
+                    "type": "boolean"
+                },
+                "is_read_only": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "organizations": {
+                    "$ref": "#/definitions/db.JSON-array_models_OrganizationItem"
+                },
+                "projects": {
+                    "$ref": "#/definitions/db.JSON-array_models_ProjectItem"
+                },
+                "salary_min_override": {
+                    "type": "integer"
+                },
+                "seniority": {
+                    "type": "string"
+                },
+                "skills": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "soft_skills": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                },
+                "source_cv_id": {
+                    "type": "integer"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "target_company": {
+                    "type": "string"
+                },
+                "target_role": {
+                    "type": "string"
+                },
+                "target_vacancy_id": {
+                    "type": "integer"
+                },
+                "target_vacancy_title": {
+                    "type": "string"
+                },
+                "template_id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "integer"
+                },
+                "workplace_types_override": {
+                    "$ref": "#/definitions/db.JSON-array_string"
+                }
+            }
+        },
+        "models.CVSnapshot": {
+            "type": "object",
+            "properties": {
+                "content_hash": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "cv_document_id": {
+                    "type": "integer"
+                },
+                "cv_version": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "snapshot": {
+                    "$ref": "#/definitions/db.JSON-models_CVSnapshotPayload"
+                },
+                "template_id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.CVSnapshotPayload": {
+            "type": "object",
+            "properties": {
+                "certifications": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CertificationItem"
+                    }
+                },
+                "contact": {
+                    "$ref": "#/definitions/models.ContactInfo"
+                },
+                "education": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EducationItem"
+                    }
+                },
+                "experiences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.WorkExperience"
+                    }
+                },
+                "full_name": {
+                    "type": "string"
+                },
+                "hard_skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "headline": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "organizations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.OrganizationItem"
+                    }
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.ProjectItem"
+                    }
+                },
+                "seniority": {
+                    "type": "string"
+                },
+                "skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "soft_skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "target_role": {
+                    "type": "string"
+                },
+                "template_id": {
+                    "type": "string"
+                },
+                "title": {
                     "type": "string"
                 }
             }
@@ -3014,6 +4364,9 @@ const docTemplate = `{
                 "content": {
                     "type": "string"
                 },
+                "context_meta": {
+                    "$ref": "#/definitions/db.JSON-models_HunterMessageContext"
+                },
                 "cost_micro_usd": {
                     "type": "integer"
                 },
@@ -3055,11 +4408,25 @@ const docTemplate = `{
                 }
             }
         },
+        "models.HunterMessageContext": {
+            "type": "object",
+            "properties": {
+                "attachment_name": {
+                    "type": "string"
+                },
+                "focus": {
+                    "$ref": "#/definitions/models.HunterSessionFocus"
+                }
+            }
+        },
         "models.HunterSession": {
             "type": "object",
             "properties": {
                 "created_at": {
                     "type": "string"
+                },
+                "focus_context": {
+                    "$ref": "#/definitions/db.JSON-models_HunterSessionFocus"
                 },
                 "id": {
                     "type": "integer"
@@ -3077,6 +4444,29 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.HunterSessionFocus": {
+            "type": "object",
+            "properties": {
+                "cv_document_id": {
+                    "type": "integer"
+                },
+                "cv_label": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "pipeline_item_id": {
+                    "type": "integer"
+                },
+                "vacancy_id": {
                     "type": "integer"
                 }
             }
@@ -3233,9 +4623,29 @@ const docTemplate = `{
                 }
             }
         },
+        "models.PipelineEmailDraft": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                }
+            }
+        },
         "models.PipelineItem": {
             "type": "object",
             "properties": {
+                "applied_ats_score": {
+                    "type": "integer"
+                },
+                "applied_cv_snapshot_id": {
+                    "type": "integer"
+                },
                 "applied_date": {
                     "type": "string"
                 },
@@ -3244,6 +4654,12 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "cv_document_id": {
+                    "type": "integer"
+                },
+                "email_draft": {
+                    "$ref": "#/definitions/db.JSON-models_PipelineEmailDraft"
                 },
                 "id": {
                     "type": "integer"
@@ -3283,6 +4699,9 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "entitlements": {
+                    "$ref": "#/definitions/db.JSON-models_PlanEntitlements"
+                },
                 "features": {
                     "$ref": "#/definitions/db.JSON-array_string"
                 },
@@ -3309,6 +4728,23 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "models.PlanEntitlements": {
+            "type": "object",
+            "properties": {
+                "allowed_templates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "max_base_cvs": {
+                    "type": "integer"
+                },
+                "multi_cv_matching": {
+                    "type": "boolean"
                 }
             }
         },
@@ -3498,7 +4934,13 @@ const docTemplate = `{
                 "location": {
                     "type": "string"
                 },
+                "match_meta": {
+                    "$ref": "#/definitions/models.VacancyMatchMeta"
+                },
                 "posted_at": {
+                    "type": "string"
+                },
+                "posted_at_ts": {
                     "type": "string"
                 },
                 "raw_url": {
@@ -3539,6 +4981,32 @@ const docTemplate = `{
                 }
             }
         },
+        "models.VacancyMatchMeta": {
+            "type": "object",
+            "properties": {
+                "is_fallback": {
+                    "type": "boolean"
+                },
+                "matched_cv_id": {
+                    "type": "integer"
+                },
+                "matched_cv_role": {
+                    "type": "string"
+                },
+                "matched_cv_title": {
+                    "type": "string"
+                },
+                "matched_skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "score": {
+                    "type": "integer"
+                }
+            }
+        },
         "models.WorkExperience": {
             "type": "object",
             "properties": {
@@ -3561,6 +5029,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "pipeline.DraftInput": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "to": {
                     "type": "string"
                 }
             }
@@ -3595,6 +5077,9 @@ const docTemplate = `{
         "pipeline.StageInput": {
             "type": "object",
             "properties": {
+                "cv_document_id": {
+                    "type": "integer"
+                },
                 "stage": {
                     "type": "string"
                 }
@@ -3603,6 +5088,9 @@ const docTemplate = `{
         "pipeline.StoreInput": {
             "type": "object",
             "properties": {
+                "cv_document_id": {
+                    "type": "integer"
+                },
                 "job_id": {
                     "type": "integer"
                 },
@@ -3727,6 +5215,14 @@ const docTemplate = `{
                 "laravel": {
                     "type": "string",
                     "example": "0.1.1"
+                }
+            }
+        },
+        "vacancies.DailyDeckResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/actions.DailyDeckResult"
                 }
             }
         },
@@ -4080,6 +5576,40 @@ const docTemplate = `{
                 },
                 "value": {
                     "type": "boolean"
+                }
+            }
+        },
+        "validation.Sometimes-int": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "integer"
+                }
+            }
+        },
+        "validation.Sometimes-int64": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "integer",
+                    "format": "int64"
+                }
+            }
+        },
+        "validation.Sometimes-models_CVContactOverride": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "$ref": "#/definitions/models.CVContactOverride"
                 }
             }
         },

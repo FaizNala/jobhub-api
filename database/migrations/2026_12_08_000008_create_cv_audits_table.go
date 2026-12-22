@@ -11,6 +11,8 @@ func createCVAuditsTable(ctx context.Context) error {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 		table.ForeignID("vacancy_id").Nullable().References("vacancies").NullOnDelete()
+		table.ForeignID("cv_document_id").Nullable().References("cv_documents").NullOnDelete()
+		table.Integer("cv_version").Nullable()
 		table.BigInteger("hold_id").Nullable()
 		table.String("tier")
 		table.String("model_used")

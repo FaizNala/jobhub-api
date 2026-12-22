@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"go.laravel.com/auth"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/app/scraper"
 	"app/handlers/system"
 	"app/models"
 )
@@ -28,11 +31,15 @@ var _ = system.ValidationErrorResponse{}
 //	@Failure	422		{object}	system.ValidationErrorResponse
 //	@Router		/v1/vacancies [post]
 func Store(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, models.ManageVacancies()); err != nil {
+		return web.Fail(err)
+	}
 	form, err := r.Validate[VacancyInput]()
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	now := date.Now(r).UTC()
 	vacancy := models.Vacancy{
 		Title:           strings.TrimSpace(form.Title),
 		Company:         strings.TrimSpace(form.Company),
@@ -50,6 +57,7 @@ func Store(r *web.Request) *web.Response {
 		Description:     form.Description,
 		Requirements:    db.NewJSON(nonNilStrings(form.Requirements)),
 		PostedAt:        form.PostedAt,
+		PostedAtTS:      scraper.ParsePostedAtTS(form.PostedAt, now),
 		SourceProvider:  "manual",
 		IsActive:        true,
 	}
@@ -75,6 +83,9 @@ func Store(r *web.Request) *web.Response {
 //	@Failure	422		{object}	system.ValidationErrorResponse
 //	@Router		/v1/vacancies/{vacancy} [put]
 func Update(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, models.ManageVacancies()); err != nil {
+		return web.Fail(err)
+	}
 	vacancy, err := model.FromRoute[models.Vacancy](r, "vacancy")
 	if err != nil {
 		return web.Fail(err)
@@ -99,6 +110,9 @@ func Update(r *web.Request) *web.Response {
 		"is_featured":     form.IsFeatured,
 		"description":     form.Description,
 		"posted_at":       form.PostedAt,
+	}
+	if postedAt, ok := form.PostedAt.Get(); ok {
+		values["posted_at_ts"] = scraper.ParsePostedAtTS(postedAt, date.Now(r).UTC())
 	}
 	if v, ok := form.Tags.Get(); ok {
 		values["tags"] = db.NewJSON(nonNilStrings(v))
@@ -128,6 +142,9 @@ func Update(r *web.Request) *web.Response {
 //	@Failure	404	{object}	system.ErrorResponse
 //	@Router		/v1/vacancies/{vacancy} [delete]
 func Destroy(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, models.ManageVacancies()); err != nil {
+		return web.Fail(err)
+	}
 	vacancy, err := model.FromRoute[models.Vacancy](r, "vacancy")
 	if err != nil {
 		return web.Fail(err)

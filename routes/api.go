@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/app/billing"
 	authhandler "app/handlers/auth"
 	billinghandler "app/handlers/billing"
@@ -61,6 +62,7 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Post("/logout-all", authhandler.LogoutAll)
 	})
 
+	protected.Get("/vacancies/daily-deck", vacancies.DailyDeck).Name("vacancies.daily-deck")
 	protected.Post("/vacancies", vacancies.Store).Name("vacancies.store")
 	protected.Put("/vacancies/{vacancy}", vacancies.Update).Name("vacancies.update")
 	protected.Patch("/vacancies/{vacancy}", vacancies.Update)
@@ -79,7 +81,15 @@ func API(route *routing.Router, cfg *config.Config) {
 	protected.Prefix("/cv").Group(func(route *routing.Router) {
 		route.Get("/profile", cv.ShowProfile).Name("cv.profile.show")
 		route.Put("/profile", cv.UpdateProfile).Name("cv.profile.update")
+		route.Get("/documents", cv.IndexDocuments).Name("cv.documents.index")
+		route.Post("/documents", cv.StoreDocument).Name("cv.documents.store")
+		route.Get("/documents/{document}", cv.ShowDocument).Name("cv.documents.show")
+		route.Put("/documents/{document}", cv.UpdateDocument).Name("cv.documents.update")
+		route.Delete("/documents/{document}", cv.DestroyDocument).Name("cv.documents.destroy")
+		route.Post("/documents/{document}/set-primary", cv.SetPrimaryDocument).Name("cv.documents.set-primary")
+		route.Get("/snapshots/{snapshot}", cv.ShowSnapshot).Name("cv.snapshots.show")
 		route.Post("/calculate-ats", cv.ScoreATS).Name("cv.calculate-ats")
+		route.Post("/tailor", cv.StoreTailor).Middleware(middleware.ThrottlePerMinute(10), billing.HasCredits{MinMicroUSD: actions.MinTailorCreditsMicroUSD}).Name("cv.tailor.store")
 		route.Get("/audits", cv.IndexAudits).Name("cv.audits.index")
 		route.Post("/audit", cv.StoreAudit).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("cv.audit.store")
 	})

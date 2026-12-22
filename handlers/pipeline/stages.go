@@ -12,7 +12,8 @@ import (
 )
 
 type StageInput struct {
-	Stage string `json:"stage"`
+	Stage        string `json:"stage"`
+	CVDocumentID *int64 `json:"cv_document_id"`
 }
 
 func (f *StageInput) Rules() validation.Rules {
@@ -56,7 +57,7 @@ func UpdateStage(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := actions.TransitionPipelineStage(r, &item, form.Stage); err != nil {
+	if err := actions.TransitionPipelineStageWithCV(r, &item, form.Stage, form.CVDocumentID); err != nil {
 		return web.Fail(err)
 	}
 

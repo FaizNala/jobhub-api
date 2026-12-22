@@ -3,6 +3,7 @@ package actions
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,7 +16,6 @@ import (
 
 	"app/app/ai"
 	"app/app/billing"
-	"app/app/scraper"
 	"app/models"
 	"app/services"
 )
@@ -34,6 +34,7 @@ type HunterExecutionOutcome struct {
 type HunterFocusInput struct {
 	PipelineItemID int64
 	VacancyID      int64
+	CVDocumentID   int64
 }
 
 type PreparedHunterExecution struct {
@@ -43,6 +44,9 @@ type PreparedHunterExecution struct {
 	IdempotencyKey      string
 	Attachment          *ai.HunterAttachment
 	Profile             *models.CandidateProfile
+	CVsByID             map[int64]*models.CVDocument
+	CVVersionsByID      map[int64]int
+	ActiveCVID          int64
 	Focus               *ai.HunterFocusContext
 	SessionFocusToStore *models.HunterSessionFocus
 	MessageFocusMeta    *models.HunterSessionFocus
@@ -170,14 +174,58 @@ func PrepareHunterExecutionWithFocus(
 		Limit(15).
 		Get(ctx)
 
-	explicitFocus := focusInput.PipelineItemID > 0 || focusInput.VacancyID > 0
+	explicitFocus := focusInput.PipelineItemID > 0 || focusInput.VacancyID > 0 || focusInput.CVDocumentID > 0
 	effectiveFocus := focusInput
 	if !explicitFocus && session.FocusContext != nil {
 		effectiveFocus.PipelineItemID = session.FocusContext.V.PipelineItemID
 		effectiveFocus.VacancyID = session.FocusContext.V.VacancyID
+		effectiveFocus.CVDocumentID = session.FocusContext.V.CVDocumentID
 	}
 
-	focus := resolveHunterFocusContext(ctx, user.ID, profile, effectiveFocus, trackedJobs)
+	ent, err := ResolveEntitlements(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	cvDocs, _ := model.Query[models.CVDocument]().
+		WhereEq("user_id", user.ID).
+		WhereNull("archived_at").
+		OrderByDesc("is_primary").
+		OrderBy("kind").
+		OrderBy("id").
+		Get(ctx)
+	roIDs := computeReadOnlyBaseCVIDs(cvDocs, ent.MaxBaseCVs)
+	cvsByID := make(map[int64]*models.CVDocument, len(cvDocs))
+	cvVersionsByID := make(map[int64]int, len(cvDocs))
+	var primaryCV *models.CVDocument
+	for i := range cvDocs {
+		if _, ro := roIDs[cvDocs[i].ID]; ro {
+			cvDocs[i].IsReadOnly = true
+		}
+		docCopy := cvDocs[i]
+		cvsByID[docCopy.ID] = &docCopy
+		cvVersionsByID[docCopy.ID] = docCopy.Version
+		if docCopy.IsPrimary {
+			primaryCV = &docCopy
+		}
+	}
+
+	var activeCV *models.CVDocument
+	var activeCVID int64
+	if effectiveFocus.CVDocumentID > 0 {
+		if doc, ok := cvsByID[effectiveFocus.CVDocumentID]; ok {
+			activeCV = doc
+			activeCVID = doc.ID
+		}
+	}
+	if activeCV == nil && primaryCV != nil {
+		activeCVID = primaryCV.ID
+	}
+	if activeCV != nil {
+		profile = hydrateProfileWithCVDocument(profile, activeCV)
+	}
+
+	focus := resolveHunterFocusContext(ctx, user.ID, profile, effectiveFocus, trackedJobs, cvDocs, activeCV)
 	var sessionFocusToStore *models.HunterSessionFocus
 	var msgFocusMeta *models.HunterSessionFocus
 	if explicitFocus {
@@ -193,21 +241,13 @@ func PrepareHunterExecutionWithFocus(
 		return nil, err
 	}
 
-	subView, walletView, err := LoadBillingSnapshot(ctx, user.ID)
+	_, walletView, err := LoadBillingSnapshot(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
 
-	planSlug := models.PlanSlugFree
-	planContextTokens := 16000
-	if subView != nil {
-		if subView.PlanSlug != "" {
-			planSlug = subView.PlanSlug
-		}
-		if subView.MaxContextTokens > 0 {
-			planContextTokens = subView.MaxContextTokens
-		}
-	}
+	planSlug := ent.EffectivePlanSlug
+	planContextTokens := ent.MaxContextTokens
 
 	pricing, err := SelectAuditModel(ctx, planSlug)
 	if err != nil {
@@ -221,13 +261,11 @@ func PrepareHunterExecutionWithFocus(
 	}
 
 	budget := ai.EffectiveContextTokens(pricing.MaxContextTokens, planContextTokens)
-	_, estChars := ai.ShapeHunterMessages(history, profile, prompt, nil, budget)
-	if attachment != nil {
-		if len(attachment.ExtractedText) > 0 {
-			estChars += min(len(attachment.ExtractedText), 16000)
-		} else {
-			estChars += min(len(attachment.Data)/8, 12000)
-		}
+	aiCfg := services.From(ctx).AI
+	initialMessages := ai.BuildHunterPlanMessagesForGateway(aiCfg.BaseURL, history, profile, prompt, focus, attachment)
+	estChars := serializedMessagesChars(initialMessages)
+	if estChars == 0 {
+		_, estChars = ai.ShapeHunterMessages(history, profile, prompt, nil, budget)
 	}
 	holdMicroUSD := ai.EstimateMaxCostMicroUSD(pricing, estChars+1200)
 
@@ -251,6 +289,9 @@ func PrepareHunterExecutionWithFocus(
 		TTL:            5 * time.Minute,
 	})
 	if err != nil {
+		if db.IsUniqueViolation(err) {
+			return nil, ErrHunterInProgress
+		}
 		if errors.Is(err, billing.ErrInsufficientCredits) {
 			return nil, &InsufficientAuditCreditsError{
 				RequiredMicroUSD:  holdMicroUSD,
@@ -267,6 +308,9 @@ func PrepareHunterExecutionWithFocus(
 		IdempotencyKey:      key,
 		Attachment:          attachment,
 		Profile:             profile,
+		CVsByID:             cvsByID,
+		CVVersionsByID:      cvVersionsByID,
+		ActiveCVID:          activeCVID,
 		Focus:               focus,
 		SessionFocusToStore: sessionFocusToStore,
 		MessageFocusMeta:    msgFocusMeta,
@@ -316,7 +360,7 @@ func RunHunterExecution(
 	}
 
 	if err := pushStep("step-intent", "Analyzing request and workspace context", models.HunterStepRunning, nil); err != nil {
-		refundHunterHold(ctx, prep.Hold.ID)
+		settleOrRefundHunterHold(ctx, prep, ai.CompletionUsage{}, "")
 		return nil, err
 	}
 
@@ -355,6 +399,15 @@ func RunHunterExecution(
 	}
 
 	for turnIdx := 0; turnIdx < maxToolTurns; turnIdx++ {
+		if turnIdx > 0 {
+			if expErr := ensureHunterHoldCoversNextTurn(ctx, prep, totalUsage, planMessages); expErr != nil {
+				if errors.Is(expErr, billing.ErrInsufficientCredits) {
+					break
+				}
+				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
+				return nil, expErr
+			}
+		}
 		toolChoice := "auto"
 		if forceToolNext {
 			toolChoice = "required"
@@ -369,14 +422,14 @@ func RunHunterExecution(
 			toolChoice,
 			callbacks.OnDelta,
 		)
+		accumulateUsage(turn)
 		if turnErr != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
+			settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
 			return nil, turnErr
 		}
-		accumulateUsage(turn)
 		if !intentPlanned {
 			if err := pushStep("step-intent", "Planned career co-pilot actions", models.HunterStepCompleted, nil); err != nil {
-				refundHunterHold(ctx, prep.Hold.ID)
+				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
 				return nil, err
 			}
 			intentPlanned = true
@@ -387,7 +440,7 @@ func RunHunterExecution(
 				intent := ai.ParseHunterIntentArgs(turn.Content)
 				if ai.HasIntentCriteria(intent) {
 					if searchErr := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); searchErr != nil {
-						refundHunterHold(ctx, prep.Hold.ID)
+						settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
 						return nil, searchErr
 					}
 					planMessages = append(planMessages, turn.AssistantMessage)
@@ -411,7 +464,7 @@ func RunHunterExecution(
 			finalContent = turn.Content
 			if !turn.StreamedContent && finalContent != "" && callbacks.OnDelta != nil {
 				if cbErr := callbacks.OnDelta(finalContent); cbErr != nil {
-					refundHunterHold(ctx, prep.Hold.ID)
+					settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
 					return nil, cbErr
 				}
 			}
@@ -419,8 +472,15 @@ func RunHunterExecution(
 		}
 
 		toolMessages, _, execErr := executeHunterToolCalls(ctx, prep, state, turn.ToolCalls, pushStep, callbacks)
+		if state.extraUsage.PromptTokens > 0 || state.extraUsage.CompletionTokens > 0 || state.extraUsage.CostUSD > 0 {
+			totalUsage.PromptTokens += state.extraUsage.PromptTokens
+			totalUsage.CompletionTokens += state.extraUsage.CompletionTokens
+			totalUsage.CachedTokens += state.extraUsage.CachedTokens
+			totalUsage.CostUSD += state.extraUsage.CostUSD
+			state.extraUsage = ai.CompletionUsage{}
+		}
 		if execErr != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
+			settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
 			return nil, execErr
 		}
 		planMessages = append(planMessages, turn.AssistantMessage)
@@ -428,25 +488,32 @@ func RunHunterExecution(
 	}
 
 	if strings.TrimSpace(finalContent) == "" {
-		finalTurn, finalErr := ai.RunHunterStreamTurn(
-			ctx,
-			aiCfg,
-			prep.Pricing,
-			planMessages,
-			false,
-			"",
-			callbacks.OnDelta,
-		)
-		if finalErr != nil {
-			refundHunterHold(ctx, prep.Hold.ID)
-			return nil, finalErr
-		}
-		accumulateUsage(finalTurn)
-		finalContent = finalTurn.Content
-		if !finalTurn.StreamedContent && finalContent != "" && callbacks.OnDelta != nil {
-			if cbErr := callbacks.OnDelta(finalContent); cbErr != nil {
-				refundHunterHold(ctx, prep.Hold.ID)
-				return nil, cbErr
+		if expErr := ensureHunterHoldCoversNextTurn(ctx, prep, totalUsage, planMessages); expErr != nil {
+			if !errors.Is(expErr, billing.ErrInsufficientCredits) {
+				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
+				return nil, expErr
+			}
+		} else {
+			finalTurn, finalErr := ai.RunHunterStreamTurn(
+				ctx,
+				aiCfg,
+				prep.Pricing,
+				planMessages,
+				false,
+				"",
+				callbacks.OnDelta,
+			)
+			accumulateUsage(finalTurn)
+			if finalErr != nil {
+				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
+				return nil, finalErr
+			}
+			finalContent = finalTurn.Content
+			if !finalTurn.StreamedContent && finalContent != "" && callbacks.OnDelta != nil {
+				if cbErr := callbacks.OnDelta(finalContent); cbErr != nil {
+					settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
+					return nil, cbErr
+				}
 			}
 		}
 	}
@@ -603,182 +670,58 @@ func RunHunterExecution(
 	}, nil
 }
 
-func refundHunterHold(ctx context.Context, holdID int64) {
-	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_, _ = billing.RefundHold(detached, holdID, models.HoldStatusRefunded)
-}
-
-func searchHunterVacancies(ctx context.Context, intent ai.HunterIntent) ([]models.Vacancy, error) {
-	runQuery := func(withCategory, withWorkplace, withLocation, withKeywords bool) ([]models.Vacancy, error) {
-		q := model.Query[models.Vacancy]().WhereEq("is_active", true)
-
-		if withWorkplace && intent.WorkplaceType != "" {
-			q = q.WhereEq("workplace_type", intent.WorkplaceType)
-		}
-		if withCategory && intent.Category != "" {
-			q = q.WhereEq("category", intent.Category)
-		}
-		if withLocation && intent.Location != "" && !strings.EqualFold(intent.Location, "remote") {
-			countryCode := scraper.InferCountryCode(intent.Location)
-			locPattern := "%" + intent.Location + "%"
-			if countryCode != nil {
-				cc := *countryCode
-				q = q.WhereGroup(func(group *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
-					group = group.WhereEq("country_code", cc).OrWhereLike("location", locPattern, false)
-					if intent.WorkplaceType == "" || intent.WorkplaceType == models.WorkplaceRemote {
-						group = group.OrWhereGroup(func(rem *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
-							return rem.WhereEq("workplace_type", models.WorkplaceRemote).WhereNull("country_code")
-						})
-					}
-					return group
-				})
-			} else {
-				q = q.WhereLike("location", locPattern, false)
-			}
-		}
-
-		candidates, err := q.OrderByDesc("is_featured").OrderByDesc("id").Limit(120).Get(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !withKeywords || len(intent.Keywords) == 0 {
-			if len(candidates) > 8 {
-				return candidates[:8], nil
-			}
-			return candidates, nil
-		}
-
-		return filterAndRankHunterVacancies(candidates, intent.Keywords, 8), nil
-	}
-
-	items, err := runQuery(true, true, true, true)
-	if err != nil {
-		return nil, fmt.Errorf("search hunter vacancies: %w", err)
-	}
-	if len(items) > 0 {
-		return items, nil
-	}
-
-	if intent.Category != "" {
-		if relaxed, rErr := runQuery(false, true, true, true); rErr == nil && len(relaxed) > 0 {
-			return relaxed, nil
-		}
-	}
-	if (intent.WorkplaceType != "" || intent.Location != "") && len(intent.Keywords) > 0 {
-		if relaxed, rErr := runQuery(false, false, false, true); rErr == nil && len(relaxed) > 0 {
-			return relaxed, nil
-		}
-	}
-
-	return []models.Vacancy{}, nil
-}
-
-type scoredVacancy struct {
-	vacancy models.Vacancy
-	score   int
-}
-
-func filterAndRankHunterVacancies(candidates []models.Vacancy, keywords []string, limit int) []models.Vacancy {
-	normKeywords := make([]string, 0, len(keywords))
-	for _, kw := range keywords {
-		if k := strings.ToLower(strings.TrimSpace(kw)); k != "" {
-			normKeywords = append(normKeywords, k)
-		}
-	}
-	if len(normKeywords) == 0 {
-		if len(candidates) > limit {
-			return candidates[:limit]
-		}
-		return candidates
-	}
-
-	scored := make([]scoredVacancy, 0, len(candidates))
-	for _, v := range candidates {
-		if s := scoreVacancyByKeywords(v, normKeywords); s > 0 {
-			scored = append(scored, scoredVacancy{vacancy: v, score: s})
-		}
-	}
-	slices.SortStableFunc(scored, func(a, b scoredVacancy) int {
-		return cmp.Compare(b.score, a.score)
-	})
-
-	out := make([]models.Vacancy, 0, min(len(scored), limit))
-	for _, entry := range scored {
-		out = append(out, entry.vacancy)
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out
-}
-
-func scoreVacancyByKeywords(v models.Vacancy, keywords []string) int {
-	titleLower := strings.ToLower(v.Title)
-	companyLower := strings.ToLower(v.Company)
-	tagsLower := strings.ToLower(strings.Join(v.Tags.V, " "))
-	reqsLower := strings.ToLower(strings.Join(v.Requirements.V, " "))
-	descLower := ""
-	if v.Description != nil {
-		descLower = strings.ToLower(*v.Description)
-	}
-
-	total := 0
-	for _, kw := range keywords {
-		hit := 0
-		if strings.Contains(titleLower, kw) {
-			hit += 4
-		}
-		if strings.Contains(tagsLower, kw) {
-			hit += 3
-		}
-		if strings.Contains(reqsLower, kw) {
-			hit += 2
-		}
-		if strings.Contains(companyLower, kw) {
-			hit += 2
-		}
-		if descLower != "" && strings.Contains(descLower, kw) {
-			hit += 1
-		}
-		total += hit
-	}
-	return total
-}
-
-func buildLegacySearchSummaryPrompt(vacancies []models.Vacancy) string {
-	if len(vacancies) == 0 {
-		return "The vacancy search returned 0 active matches. Reply naturally in the user's language and suggest 1 practical adjustment."
-	}
-	var b strings.Builder
-	b.WriteString("Matched active vacancies from database:\n")
-	for i, v := range vacancies {
-		fmt.Fprintf(&b, "%d. #%d %s @ %s (%s, %s, %s)\n", i+1, v.ID, v.Title, v.Company, v.Location, v.WorkplaceType, v.Salary)
-	}
-	b.WriteString("Summarize these matches naturally in the user's language.")
-	return b.String()
-}
-
-func enqueueHunterDemand(ctx context.Context, intent ai.HunterIntent) {
-	query := strings.TrimSpace(strings.Join(intent.Keywords, " "))
-	if query == "" {
-		query = intent.Category
-	}
-	if query == "" {
+func settleOrRefundHunterHold(ctx context.Context, prep *PreparedHunterExecution, usage ai.CompletionUsage, modelUsed string) {
+	if prep == nil || prep.Hold == nil {
 		return
 	}
-	_ = RecordScrapeDemand(ctx, ScrapeDemandInput{
-		Query:         query,
-		Location:      intent.Location,
-		CountryCode:   scraper.InferCountryCode(intent.Location),
-		WorkplaceType: intent.WorkplaceType,
-		Category:      intent.Category,
-	})
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	// Settle whenever upstream tokens were spent so SSE disconnects never grant free tool-loop executions.
+	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.CostUSD > 0 {
+		actualMicroUSD := ai.CalculateActualCostMicroUSD(prep.Pricing, usage, prep.Hold.HeldMicroUSD)
+		_, _ = billing.SettleCredits(detached, billing.SettleInput{
+			HoldID:         prep.Hold.ID,
+			ActualMicroUSD: actualMicroUSD,
+			Metadata: map[string]any{
+				"session_id":        prep.Session.ID,
+				"model_used":        cmp.Or(modelUsed, prep.Pricing.ModelID),
+				"prompt_tokens":     usage.PromptTokens,
+				"completion_tokens": usage.CompletionTokens,
+				"partial_abort":     true,
+			},
+		})
+		return
+	}
+	_, _ = billing.RefundHold(detached, prep.Hold.ID, models.HoldStatusRefunded)
 }
 
-func pluralizeRole(n int) string {
-	if n == 1 {
-		return "role"
+func ensureHunterHoldCoversNextTurn(ctx context.Context, prep *PreparedHunterExecution, spentSoFar ai.CompletionUsage, messages []map[string]any) error {
+	if prep == nil || prep.Hold == nil {
+		return nil
 	}
-	return "roles"
+	spentMicro := ai.CalculateActualCostMicroUSD(prep.Pricing, spentSoFar, 0)
+	nextEst := ai.EstimateMaxCostMicroUSD(prep.Pricing, serializedMessagesChars(messages)+800)
+	needed := spentMicro + nextEst
+	if needed <= prep.Hold.HeldMicroUSD {
+		return nil
+	}
+	delta := needed - prep.Hold.HeldMicroUSD
+	expanded, err := billing.ExpandHold(ctx, prep.Hold.ID, delta)
+	if err != nil {
+		return err
+	}
+	prep.Hold = expanded
+	return nil
+}
+
+func serializedMessagesChars(messages []map[string]any) int {
+	if len(messages) == 0 {
+		return 0
+	}
+	raw, err := json.Marshal(messages)
+	if err != nil {
+		return 0
+	}
+	return len(raw)
 }

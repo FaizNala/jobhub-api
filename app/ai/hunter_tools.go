@@ -31,6 +31,8 @@ type HunterAttachment struct {
 type HunterFocusContext struct {
 	PipelineItem *models.PipelineItem
 	Vacancy      *models.Vacancy
+	CVDocument   *models.CVDocument
+	CVLibrary    []models.CVDocument
 	ATSMatch     *ATSBaseline
 	TrackedJobs  []models.PipelineItem
 }
@@ -53,10 +55,40 @@ type HunterCVPatch struct {
 	Certifications []models.CertificationItem `json:"certifications,omitempty"`
 }
 
+type HunterCVDocumentPatch struct {
+	CVDocumentID           int64                      `json:"cv_document_id,omitempty"`
+	Mode                   string                     `json:"mode,omitempty"`
+	Title                  string                     `json:"title,omitempty"`
+	TargetRole             string                     `json:"target_role,omitempty"`
+	Headline               string                     `json:"headline,omitempty"`
+	Summary                string                     `json:"summary,omitempty"`
+	SalaryMinOverride      *int64                     `json:"salary_min_override,omitempty"`
+	WorkplaceTypesOverride []string                   `json:"workplace_types_override,omitempty"`
+	HardSkills             []string                   `json:"hard_skills,omitempty"`
+	SoftSkills             []string                   `json:"soft_skills,omitempty"`
+	Skills                 []string                   `json:"skills,omitempty"`
+	Experiences            []models.WorkExperience    `json:"experiences,omitempty"`
+	Projects               []models.ProjectItem       `json:"projects,omitempty"`
+	Organizations          []models.OrganizationItem  `json:"organizations,omitempty"`
+	Education              []models.EducationItem     `json:"education,omitempty"`
+	Certifications         []models.CertificationItem `json:"certifications,omitempty"`
+}
+
+type HunterTailorCVArgs struct {
+	VacancyID    int64  `json:"vacancy_id"`
+	SourceCVID   int64  `json:"source_cv_id,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+}
+
+type HunterCVDocumentIDArgs struct {
+	CVDocumentID int64 `json:"cv_document_id"`
+}
+
 type HunterTrackerAddArgs struct {
-	VacancyID int64  `json:"vacancy_id"`
-	Stage     string `json:"stage,omitempty"`
-	Note      string `json:"note,omitempty"`
+	VacancyID    int64  `json:"vacancy_id"`
+	CVDocumentID int64  `json:"cv_document_id,omitempty"`
+	Stage        string `json:"stage,omitempty"`
+	Note         string `json:"note,omitempty"`
 }
 
 type HunterTrackerUpdateArgs struct {
@@ -77,7 +109,8 @@ type HunterListTrackedArgs struct {
 }
 
 type HunterVacancyIDArgs struct {
-	VacancyID int64 `json:"vacancy_id"`
+	VacancyID    int64 `json:"vacancy_id"`
+	CVDocumentID int64 `json:"cv_document_id,omitempty"`
 }
 
 type HunterToolCall struct {
@@ -224,14 +257,15 @@ func BuildHunterPlanMessagesForGateway(
 		}
 	}
 
-	userText := "<user_query>\n" + trimToRunes(prompt, 12000) + "\n</user_query>" +
-		formatCandidateContext(profile) +
+	userText := "<user_query>\n" + sanitizeXMLUntrusted(trimToRunes(prompt, 12000)) + "\n</user_query>" +
+		formatCVLibraryContext(focus) +
+		formatCandidateContextWithHandle(profile, focus) +
 		formatFocusedContext(focus) +
 		formatTrackedJobsContext(focus)
 
 	var userContent any = userText
 	if attachment != nil && len(attachment.Data) > 0 {
-		filename := cmp.Or(strings.TrimSpace(attachment.Name), "resume.pdf")
+		filename := sanitizeXMLUntrusted(cmp.Or(strings.TrimSpace(attachment.Name), "resume.pdf"))
 		extracted := strings.TrimSpace(attachment.ExtractedText)
 		if extracted == "" {
 			if parsedText, err := ExtractPDFText(attachment.Data, defaultMaxPDFRunes); err == nil {
@@ -241,7 +275,7 @@ func BuildHunterPlanMessagesForGateway(
 
 		if extracted != "" {
 			userContent = userText + "\n<attached_pdf filename=\"" + trimToRunes(filename, 160) + "\">\n" +
-				trimToRunes(extracted, defaultMaxPDFRunes) + "\n</attached_pdf>"
+				sanitizeXMLUntrusted(trimToRunes(extracted, defaultMaxPDFRunes)) + "\n</attached_pdf>"
 		} else if IsOpenRouterURL(baseURL) {
 			dataURL := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(attachment.Data)
 			userContent = []map[string]any{

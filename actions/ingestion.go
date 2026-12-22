@@ -40,10 +40,9 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 		if !ok {
 			continue
 		}
-		if norm.PostedAt != nil {
-			if parsedDate, parseErr := time.Parse("2006-01-02", *norm.PostedAt); parseErr == nil && parsedDate.Before(staleCutoff) {
-				continue
-			}
+		postedAtTS := scraper.ParsePostedAtTS(norm.PostedAt, now)
+		if postedAtTS != nil && postedAtTS.Before(staleCutoff) {
+			continue
 		}
 
 		providerKey := norm.SourceProvider + "|" + norm.ExternalID
@@ -141,6 +140,7 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 			"description":      norm.Description,
 			"requirements":     db.NewJSON(norm.Requirements),
 			"posted_at":        norm.PostedAt,
+			"posted_at_ts":     scraper.ParsePostedAtTS(norm.PostedAt, now),
 			"source_provider":  norm.SourceProvider,
 			"external_id":      norm.ExternalID,
 			"raw_url":          norm.RawURL,
@@ -183,6 +183,7 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 			"description",
 			"requirements",
 			"posted_at",
+			"posted_at_ts",
 			"raw_url",
 			"country_code",
 			"salary_min",
@@ -286,7 +287,6 @@ func ExpireStaleVacancies(ctx context.Context, maxAgeDays int) (int64, error) {
 	}
 	now := date.Now(ctx).UTC()
 	cutoff := now.AddDate(0, 0, -maxAgeDays)
-	cutoffDate := cutoff.Format("2006-01-02")
 
 	expired, err := db.Table("vacancies").
 		WhereEq("is_active", true).
@@ -297,7 +297,7 @@ func ExpireStaleVacancies(ctx context.Context, maxAgeDays int) (int64, error) {
 					return inner.WhereNull("last_seen_at").Where("updated_at", "<", cutoff)
 				}).
 				OrWhereGroup(func(stalePosted *db.Query) *db.Query {
-					return stalePosted.WhereNotNull("posted_at").Where("posted_at", "<", cutoffDate)
+					return stalePosted.WhereNotNull("posted_at_ts").Where("posted_at_ts", "<", cutoff)
 				})
 		}).
 		Update(ctx, db.Values{

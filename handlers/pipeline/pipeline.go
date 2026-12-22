@@ -23,10 +23,11 @@ type ListFilters struct {
 }
 
 type StoreInput struct {
-	VacancyID int64    `json:"vacancy_id"`
-	JobID     int64    `json:"job_id"`
-	Stage     string   `json:"stage"`
-	Notes     []string `json:"notes"`
+	VacancyID    int64    `json:"vacancy_id"`
+	JobID        int64    `json:"job_id"`
+	CVDocumentID *int64   `json:"cv_document_id"`
+	Stage        string   `json:"stage"`
+	Notes        []string `json:"notes"`
 }
 
 func (f *StoreInput) Rules() validation.Rules {
@@ -140,7 +141,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Invalid("vacancy_id", "A valid vacancy_id or job_id is required.")
 	}
 
-	item, created, err := actions.UpsertPipelineItem(r, user, vacancyID, form.Stage, form.Notes)
+	item, created, err := actions.UpsertPipelineItemWithCV(r, user, vacancyID, form.Stage, form.Notes, form.CVDocumentID)
 	if err != nil {
 		return web.Fail(err)
 	}

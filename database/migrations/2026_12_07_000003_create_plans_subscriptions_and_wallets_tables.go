@@ -19,6 +19,7 @@ func createPlansSubscriptionsAndWalletsTables(ctx context.Context) error {
 		table.String("currency").Default("USD")
 		table.Text("description").Nullable()
 		table.JSONB("features").Default("[]")
+		table.JSONB("entitlements").Default("{}")
 		table.Boolean("is_active").Default(true)
 		table.Timestamps()
 	}); err != nil {
@@ -36,9 +37,14 @@ func createPlansSubscriptionsAndWalletsTables(ctx context.Context) error {
 			"currency":                    "USD",
 			"description":                 "Core job discovery, application pipeline tracker, and deterministic ATS score.",
 			"features":                    db.NewJSON([]string{"Unlimited curated jobs feed", "Kanban pipeline tracker", "CV Studio & free ATS match"}),
-			"is_active":                   true,
-			"created_at":                  now,
-			"updated_at":                  now,
+			"entitlements": db.NewJSON(map[string]any{
+				"max_base_cvs":      1,
+				"allowed_templates": []string{"classic_ats"},
+				"multi_cv_matching": false,
+			}),
+			"is_active":  true,
+			"created_at": now,
+			"updated_at": now,
 		},
 		db.Values{
 			"slug":                        "pro",
@@ -49,9 +55,14 @@ func createPlansSubscriptionsAndWalletsTables(ctx context.Context) error {
 			"currency":                    "USD",
 			"description":                 "Full platform-managed AI credits, deep resume tailoring, and autonomous Hunter scouting.",
 			"features":                    db.NewJSON([]string{"$5 monthly AI credit allowance", "64k context window", "Deep CV AI audit & Hunter copilot"}),
-			"is_active":                   true,
-			"created_at":                  now,
-			"updated_at":                  now,
+			"entitlements": db.NewJSON(map[string]any{
+				"max_base_cvs":      5,
+				"allowed_templates": []string{"classic_ats", "modern_executive", "compact_technical", "editorial_clean"},
+				"multi_cv_matching": true,
+			}),
+			"is_active":  true,
+			"created_at": now,
+			"updated_at": now,
 		},
 	); err != nil {
 		return err

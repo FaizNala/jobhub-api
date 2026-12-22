@@ -3,6 +3,7 @@ package models
 import (
 	"time"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/db"
 )
 
@@ -25,6 +26,15 @@ type InterviewStage struct {
 	ColorVariant string  `json:"color_variant"`
 }
 
+type VacancyMatchMeta struct {
+	Score          int      `json:"score"`
+	MatchedCVID    *int64   `json:"matched_cv_id,omitempty"`
+	MatchedCVTitle string   `json:"matched_cv_title,omitempty"`
+	MatchedCVRole  string   `json:"matched_cv_role,omitempty"`
+	IsFallback     bool     `json:"is_fallback"`
+	MatchedSkills  []string `json:"matched_skills,omitempty"`
+}
+
 type Vacancy struct {
 	ID                int64                     `json:"id"`
 	Title             string                    `json:"title"`
@@ -43,6 +53,7 @@ type Vacancy struct {
 	Description       *string                   `json:"description"`
 	Requirements      db.JSON[[]string]         `json:"requirements"`
 	PostedAt          *string                   `json:"posted_at"`
+	PostedAtTS        *time.Time                `json:"posted_at_ts,omitempty" db:"posted_at_ts"`
 	SourceProvider    string                    `json:"source_provider" db:",default"`
 	ExternalID        *string                   `json:"external_id"`
 	RawURL            *string                   `json:"raw_url"`
@@ -57,10 +68,20 @@ type Vacancy struct {
 	HydrationAttempts int                       `json:"-" db:",default"`
 	HydrationNextAt   *time.Time                `json:"-"`
 	IsActive          bool                      `json:"is_active" db:",default"`
+	MatchMeta         *VacancyMatchMeta         `json:"match_meta,omitempty" db:"-"`
 	CreatedAt         time.Time                 `json:"created_at"`
 	UpdatedAt         time.Time                 `json:"updated_at"`
 }
 
 func (Vacancy) TableName() string {
 	return "vacancies"
+}
+
+func ManageVacancies() auth.Ability[User] {
+	return func(user *User) error {
+		if user == nil || !user.IsAdmin {
+			return auth.Deny("admin access required")
+		}
+		return nil
+	}
 }

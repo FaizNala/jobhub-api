@@ -23,6 +23,7 @@ type PromptInput struct {
 	IdempotencyKey string      `json:"idempotency_key"`
 	PipelineItemID int64       `json:"pipeline_item_id"`
 	VacancyID      int64       `json:"vacancy_id"`
+	CVDocumentID   int64       `json:"cv_document_id"`
 	File           *web.Upload `json:"file"`
 }
 
@@ -78,6 +79,7 @@ func StorePrompt(r *web.Request) *web.Response {
 		actions.HunterFocusInput{
 			PipelineItemID: form.PipelineItemID,
 			VacancyID:      form.VacancyID,
+			CVDocumentID:   form.CVDocumentID,
 		},
 	)
 	if err != nil {
@@ -140,6 +142,7 @@ func StreamPrompt(r *web.Request) *web.Response {
 		actions.HunterFocusInput{
 			PipelineItemID: form.PipelineItemID,
 			VacancyID:      form.VacancyID,
+			CVDocumentID:   form.CVDocumentID,
 		},
 	)
 	if err != nil {

@@ -77,19 +77,19 @@ type CandidateProfile struct {
 	ID             int64                        `json:"id"`
 	UserID         int64                        `json:"user_id"`
 	FullName       string                       `json:"full_name"`
-	Headline       string                       `json:"headline"`
-	Summary        string                       `json:"summary"`
 	Location       string                       `json:"location"`
 	Contact        *db.JSON[ContactInfo]        `json:"contact,omitempty"`
 	Preferences    *db.JSON[JobPreferences]     `json:"preferences,omitempty"`
-	Skills         db.JSON[[]string]            `json:"skills"`
-	HardSkills     db.JSON[[]string]            `json:"hard_skills"`
-	SoftSkills     db.JSON[[]string]            `json:"soft_skills"`
-	Experiences    db.JSON[[]WorkExperience]    `json:"experiences"`
-	Projects       db.JSON[[]ProjectItem]       `json:"projects"`
-	Organizations  db.JSON[[]OrganizationItem]  `json:"organizations"`
-	Education      db.JSON[[]EducationItem]     `json:"education"`
-	Certifications db.JSON[[]CertificationItem] `json:"certifications"`
+	Headline       string                       `json:"headline" db:"-"`
+	Summary        string                       `json:"summary" db:"-"`
+	Skills         db.JSON[[]string]            `json:"skills" db:"-"`
+	HardSkills     db.JSON[[]string]            `json:"hard_skills" db:"-"`
+	SoftSkills     db.JSON[[]string]            `json:"soft_skills" db:"-"`
+	Experiences    db.JSON[[]WorkExperience]    `json:"experiences" db:"-"`
+	Projects       db.JSON[[]ProjectItem]       `json:"projects" db:"-"`
+	Organizations  db.JSON[[]OrganizationItem]  `json:"organizations" db:"-"`
+	Education      db.JSON[[]EducationItem]     `json:"education" db:"-"`
+	Certifications db.JSON[[]CertificationItem] `json:"certifications" db:"-"`
 	CreatedAt      time.Time                    `json:"created_at"`
 	UpdatedAt      time.Time                    `json:"updated_at"`
 }
