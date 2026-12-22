@@ -99,3 +99,35 @@ func TestFilterAndRankHunterVacanciesMatchesTagsAndRequirements(t *testing.T) {
 		t.Fatalf("expected tag+requirement match (#2) ranked above description-only (#1), got #%d", results[0].ID)
 	}
 }
+
+func TestApplyHunterCVPatchDeduplicatesCollidingAIIDs(t *testing.T) {
+	profile := &models.CandidateProfile{
+		FullName: "Faiz Nala",
+		Experiences: db.NewJSON([]models.WorkExperience{
+			{ID: "ai-exp-1", Company: "Alpha", Role: "Engineer", Period: "2021 - 2022"},
+			{ID: "ai-exp-2", Company: "Beta", Role: "Lead", Period: "2022 - 2023"},
+		}),
+	}
+
+	applyHunterCVPatch(profile, &ai.HunterCVPatch{
+		Mode: "merge",
+		Experiences: []models.WorkExperience{
+			{ID: "ai-exp-1", Company: "Gamma", Role: "Senior Engineer", Period: "2023 - 2024"},
+			{ID: "ai-exp-2", Company: "Delta", Role: "Staff Engineer", Period: "2024 - Present"},
+		},
+	})
+
+	if len(profile.Experiences.V) != 4 {
+		t.Fatalf("expected 4 experiences after merge, got %d", len(profile.Experiences.V))
+	}
+	seen := make(map[string]bool, 4)
+	for _, exp := range profile.Experiences.V {
+		if exp.ID == "" {
+			t.Fatalf("expected non-empty ID on %+v", exp)
+		}
+		if seen[exp.ID] {
+			t.Fatalf("expected unique experience IDs, found duplicate %q in %+v", exp.ID, profile.Experiences.V)
+		}
+		seen[exp.ID] = true
+	}
+}

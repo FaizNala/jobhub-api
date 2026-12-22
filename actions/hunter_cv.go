@@ -79,24 +79,34 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 			}
 		}
 		if len(patch.Experiences) > 0 {
-			dst.Experiences = db.NewJSON(patch.Experiences)
-			addSummary(fmt.Sprintf("%d Experiences", len(patch.Experiences)))
+			nextExp := append([]models.WorkExperience(nil), patch.Experiences...)
+			ensureUniqueItemIDs(nextExp, "ai-exp", func(x *models.WorkExperience) *string { return &x.ID })
+			dst.Experiences = db.NewJSON(nextExp)
+			addSummary(fmt.Sprintf("%d Experiences", len(nextExp)))
 		}
 		if len(patch.Projects) > 0 {
-			dst.Projects = db.NewJSON(patch.Projects)
-			addSummary(fmt.Sprintf("%d Projects", len(patch.Projects)))
+			nextProj := append([]models.ProjectItem(nil), patch.Projects...)
+			ensureUniqueItemIDs(nextProj, "ai-proj", func(x *models.ProjectItem) *string { return &x.ID })
+			dst.Projects = db.NewJSON(nextProj)
+			addSummary(fmt.Sprintf("%d Projects", len(nextProj)))
 		}
 		if len(patch.Organizations) > 0 {
-			dst.Organizations = db.NewJSON(patch.Organizations)
-			addSummary(fmt.Sprintf("%d Organizations", len(patch.Organizations)))
+			nextOrg := append([]models.OrganizationItem(nil), patch.Organizations...)
+			ensureUniqueItemIDs(nextOrg, "ai-org", func(x *models.OrganizationItem) *string { return &x.ID })
+			dst.Organizations = db.NewJSON(nextOrg)
+			addSummary(fmt.Sprintf("%d Organizations", len(nextOrg)))
 		}
 		if len(patch.Education) > 0 {
-			dst.Education = db.NewJSON(patch.Education)
-			addSummary(fmt.Sprintf("%d Education", len(patch.Education)))
+			nextEdu := append([]models.EducationItem(nil), patch.Education...)
+			ensureUniqueItemIDs(nextEdu, "ai-edu", func(x *models.EducationItem) *string { return &x.ID })
+			dst.Education = db.NewJSON(nextEdu)
+			addSummary(fmt.Sprintf("%d Education", len(nextEdu)))
 		}
 		if len(patch.Certifications) > 0 {
-			dst.Certifications = db.NewJSON(patch.Certifications)
-			addSummary(fmt.Sprintf("%d Certifications", len(patch.Certifications)))
+			nextCert := append([]models.CertificationItem(nil), patch.Certifications...)
+			ensureUniqueItemIDs(nextCert, "ai-cert", func(x *models.CertificationItem) *string { return &x.ID })
+			dst.Certifications = db.NewJSON(nextCert)
+			addSummary(fmt.Sprintf("%d Certifications", len(nextCert)))
 		}
 		return mode, summary
 	}
@@ -192,6 +202,7 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		},
 		enrichWorkExperience,
 	)
+	ensureUniqueItemIDs(nextExp, "ai-exp", func(x *models.WorkExperience) *string { return &x.ID })
 	recordSectionSummary(addSummary, "Experiences", expAdded, expUpdated)
 	dst.Experiences = db.NewJSON(nextExp)
 
@@ -203,6 +214,7 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		},
 		enrichProjectItem,
 	)
+	ensureUniqueItemIDs(nextProj, "ai-proj", func(x *models.ProjectItem) *string { return &x.ID })
 	recordSectionSummary(addSummary, "Projects", projAdded, projUpdated)
 	dst.Projects = db.NewJSON(nextProj)
 
@@ -214,6 +226,7 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		},
 		enrichOrganizationItem,
 	)
+	ensureUniqueItemIDs(nextOrg, "ai-org", func(x *models.OrganizationItem) *string { return &x.ID })
 	recordSectionSummary(addSummary, "Organizations", orgAdded, orgUpdated)
 	dst.Organizations = db.NewJSON(nextOrg)
 
@@ -225,6 +238,7 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		},
 		enrichEducationItem,
 	)
+	ensureUniqueItemIDs(nextEdu, "ai-edu", func(x *models.EducationItem) *string { return &x.ID })
 	recordSectionSummary(addSummary, "Education", eduAdded, eduUpdated)
 	dst.Education = db.NewJSON(nextEdu)
 
@@ -236,6 +250,7 @@ func applyHunterCVPatch(dst *models.CandidateProfile, patch *ai.HunterCVPatch) (
 		},
 		enrichCertificationItem,
 	)
+	ensureUniqueItemIDs(nextCert, "ai-cert", func(x *models.CertificationItem) *string { return &x.ID })
 	recordSectionSummary(addSummary, "Certifications", certAdded, certUpdated)
 	dst.Certifications = db.NewJSON(nextCert)
 
@@ -437,4 +452,29 @@ func upsertMergedItems[T any](
 		added++
 	}
 	return out, added, updated
+}
+
+func ensureUniqueItemIDs[T any](items []T, prefix string, idPtr func(*T) *string) {
+	seen := make(map[string]struct{}, len(items))
+	nextSeq := 1
+	for i := range items {
+		p := idPtr(&items[i])
+		id := strings.TrimSpace(*p)
+		if id != "" {
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				*p = id
+				continue
+			}
+		}
+		for {
+			candidate := fmt.Sprintf("%s-%d", prefix, nextSeq)
+			nextSeq++
+			if _, dup := seen[candidate]; !dup {
+				seen[candidate] = struct{}{}
+				*p = candidate
+				break
+			}
+		}
+	}
 }
