@@ -58,6 +58,19 @@ func createVacanciesTable(ctx context.Context) error {
 	if _, err := db.Exec(ctx, `CREATE INDEX vacancies_active_posted_at_ts_idx ON vacancies (posted_at_ts DESC NULLS LAST, id DESC) WHERE is_active = true`); err != nil {
 		return err
 	}
-	_, err := db.Exec(ctx, `CREATE INDEX vacancies_active_cat_posted_at_ts_idx ON vacancies (category, posted_at_ts DESC NULLS LAST, id DESC) WHERE is_active = true`)
-	return err
+	if _, err := db.Exec(ctx, `CREATE INDEX vacancies_active_cat_posted_at_ts_idx ON vacancies (category, posted_at_ts DESC NULLS LAST, id DESC) WHERE is_active = true`); err != nil {
+		return err
+	}
+
+	return schema.Create(ctx, "user_deck_actions", func(table *schema.Blueprint) {
+		table.ID()
+		table.ForeignID("user_id").Constrained().CascadeOnDelete()
+		table.ForeignID("vacancy_id").Constrained().CascadeOnDelete()
+		table.String("action")
+		table.String("action_date")
+		table.Timestamps()
+
+		table.Unique("user_id", "vacancy_id")
+		table.Index("user_id", "action_date")
+	})
 }

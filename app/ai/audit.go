@@ -36,7 +36,7 @@ func EffectiveContextTokens(modelMax, planMax int) int {
 	return effective
 }
 
-func EstimateMaxCostMicroUSD(pricing models.AIModelPricing, promptChars int) int64 {
+func EstimateMaxCostMicroUSD(pricing models.AIModelConfig, promptChars int) int64 {
 	estInputTokens := int64(math.Ceil(float64(max(0, promptChars))/2.5*1.25)) + 250
 	outputCap := max(int64(pricing.MaxOutputTokens), 1500)
 
@@ -53,7 +53,7 @@ func EstimateMaxCostMicroUSD(pricing models.AIModelPricing, promptChars int) int
 	return withMarkup
 }
 
-func CalculateActualCostMicroUSD(pricing models.AIModelPricing, usage CompletionUsage, holdCapMicroUSD int64) int64 {
+func CalculateActualCostMicroUSD(pricing models.AIModelConfig, usage CompletionUsage, holdCapMicroUSD int64) int64 {
 	uncachedInput := max(0, usage.PromptTokens-usage.CachedTokens)
 	cachedRate := pricing.CachedInputMicroUSDPer1M
 	if cachedRate <= 0 {

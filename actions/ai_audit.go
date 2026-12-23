@@ -56,7 +56,7 @@ type CVAuditExecution struct {
 	Replayed     bool              `json:"-"`
 }
 
-func SelectAuditModel(ctx context.Context, planSlug string) (models.AIModelPricing, error) {
+func SelectAuditModel(ctx context.Context, planSlug string) (models.AIModelConfig, error) {
 	desiredTier := models.AITierStandard
 	if planSlug == models.PlanSlugPro {
 		desiredTier = models.AITierDeep
@@ -68,12 +68,11 @@ func SelectAuditModel(ctx context.Context, planSlug string) (models.AIModelPrici
 		envModel = cmp.Or(strings.TrimSpace(aiCfg.DeepModel), envModel)
 	}
 	if envModel == "" {
-		return models.AIModelPricing{}, ErrAuditModelNotFound
+		return models.AIModelConfig{}, ErrAuditModelNotFound
 	}
 
-	pricing := models.AIModelPricing{
+	pricing := models.AIModelConfig{
 		ModelID:                  envModel,
-		FallbackModels:           db.NewJSON([]string{}),
 		Tier:                     desiredTier,
 		InputMicroUSDPer1M:       aiCfg.StandardInputMicroUSDPer1M,
 		CachedInputMicroUSDPer1M: aiCfg.StandardInputMicroUSDPer1M / 2,

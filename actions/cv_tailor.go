@@ -199,7 +199,7 @@ func TailorCVDocumentWithoutHold(
 	profile *models.CandidateProfile,
 	sourceCV *models.CVDocument,
 	vacancy *models.Vacancy,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	budgetTokens int,
 	customInstructions string,
 ) (*tailorWithoutHoldResult, error) {

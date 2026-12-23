@@ -16,7 +16,24 @@ const (
 	EmploymentContract   = "Contract"
 	EmploymentPartTime   = "Part-time"
 	EmploymentInternship = "Internship"
+
+	DeckActionPass = "pass"
+	DeckActionSave = "save"
 )
+
+type UserDeckAction struct {
+	ID         int64     `json:"id"`
+	UserID     int64     `json:"user_id"`
+	VacancyID  int64     `json:"vacancy_id"`
+	Action     string    `json:"action"`
+	ActionDate string    `json:"action_date"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+func (UserDeckAction) TableName() string {
+	return "user_deck_actions"
+}
 
 type InterviewStage struct {
 	StageNumber  int     `json:"stage_number"`

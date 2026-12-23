@@ -130,7 +130,26 @@ func Index(r *web.Request) *web.Response {
 			OrderByDesc("id")
 	}
 
-	items, qErr := buildQuery(search != "").Limit(limit).Offset(offset).Get(r)
+	useWideRankedPool := hasAuth && search == "" && offset == 0
+	queryLimit := limit
+	if useWideRankedPool {
+		queryLimit = max(limit*4, 200)
+	}
+
+	var (
+		items []models.Vacancy
+		qErr  error
+	)
+	categoryFilter := strings.ToLower(strings.TrimSpace(filters.Category))
+	if useWideRankedPool && explicitWorkplace == "" && len(cvWorkplaces) == 0 && (categoryFilter == "" || categoryFilter == "all") {
+		targetCountries := make(map[string]struct{}, len(allowedCountries))
+		for _, code := range allowedCountries {
+			targetCountries[code] = struct{}{}
+		}
+		items, qErr = actions.LoadRelevantCandidatePool(r, profile, eligibleCVs, targetCountries, queryLimit)
+	} else {
+		items, qErr = buildQuery(search != "").Limit(queryLimit).Offset(offset).Get(r)
+	}
 	if qErr != nil {
 		return web.Fail(qErr)
 	}
@@ -155,6 +174,9 @@ func Index(r *web.Request) *web.Response {
 				}
 				return cmp.Compare(bScore, aScore)
 			})
+			if useWideRankedPool && len(items) > limit {
+				items = items[:limit]
+			}
 		}
 	} else if search == "" && len(items) > 2 {
 		items = actions.CapConsecutiveCompany(items, 2)

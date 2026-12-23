@@ -1,12 +1,13 @@
 package actions
 
 import (
-	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -17,7 +18,13 @@ import (
 	"app/services"
 )
 
-const maxHydrationAttempts = 3
+const (
+	maxHydrationAttempts = 3
+	// Teaser rows shorter than this with no requirements still need detail hydration.
+	teaserMaxRunes = 280
+	// Match both blank descriptions and short teasers lacking extracted requirements.
+	needsHydrationSQL = "(description IS NULL OR btrim(description) = '' OR (length(description) < 280 AND jsonb_array_length(COALESCE(requirements, '[]'::jsonb)) = 0))"
+)
 
 type HydrationCandidate struct {
 	ID             int64  `json:"id"`
@@ -29,9 +36,12 @@ type HydrationCandidate struct {
 }
 
 type HydrationUpdate struct {
-	ID           int64    `json:"id"`
-	Description  string   `json:"description"`
-	Requirements []string `json:"requirements"`
+	ID             int64    `json:"id"`
+	Description    string   `json:"description"`
+	Requirements   []string `json:"requirements"`
+	Salary         string   `json:"salary,omitempty"`
+	WorkplaceType  string   `json:"workplace_type,omitempty"`
+	EmploymentType string   `json:"employment_type,omitempty"`
 }
 
 type HydrationFailure struct {
@@ -44,7 +54,14 @@ type HydrationResult struct {
 	FailedRecorded int `json:"failed_recorded"`
 }
 
-// ListUnhydratedVacancies distributes newest eligible unhydrated vacancies fairly across providers.
+func isVacancyUnhydratedOrTeaser(v models.Vacancy) bool {
+	if v.Description == nil || strings.TrimSpace(*v.Description) == "" {
+		return true
+	}
+	return utf8.RuneCountInString(strings.TrimSpace(*v.Description)) < teaserMaxRunes && len(v.Requirements.V) == 0
+}
+
+// ListUnhydratedVacancies distributes newest eligible unhydrated or teaser vacancies fairly across providers.
 func ListUnhydratedVacancies(ctx context.Context, limit int) ([]HydrationCandidate, error) {
 	now := date.Now(ctx).UTC()
 	safeLimit := min(max(limit, 1), 200)
@@ -57,10 +74,10 @@ func ListUnhydratedVacancies(ctx context.Context, limit int) ([]HydrationCandida
 		Where("source_provider", "!=", "manual").
 		WhereNotNull("raw_url").
 		Where("raw_url", "!=", "").
+		WhereNotNull("external_id").
+		Where("external_id", "!=", "").
 		Where("hydration_attempts", "<", maxHydrationAttempts).
-		WhereGroup(func(g *db.Query) *db.Query {
-			return g.WhereNull("description").OrWhere("description", "=", "")
-		}).
+		WhereRaw(needsHydrationSQL).
 		WhereGroup(func(g *db.Query) *db.Query {
 			return g.WhereNull("hydration_next_at").OrWhere("hydration_next_at", "<=", now)
 		}).
@@ -79,13 +96,14 @@ func ListUnhydratedVacancies(ctx context.Context, limit int) ([]HydrationCandida
 			WhereEq("source_provider", provider).
 			WhereNotNull("raw_url").
 			Where("raw_url", "!=", "").
+			WhereNotNull("external_id").
+			Where("external_id", "!=", "").
 			Where("hydration_attempts", "<", maxHydrationAttempts).
-			WhereGroup(func(g *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
-				return g.WhereNull("description").OrWhere("description", "=", "")
-			}).
+			WhereRaw(needsHydrationSQL).
 			WhereGroup(func(g *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
 				return g.WhereNull("hydration_next_at").OrWhere("hydration_next_at", "<=", now)
 			}).
+			OrderByRaw("posted_at_ts DESC NULLS LAST").
 			OrderByDesc("id").
 			Limit(safeLimit).
 			Get(ctx)
@@ -95,20 +113,6 @@ func ListUnhydratedVacancies(ctx context.Context, limit int) ([]HydrationCandida
 		if len(rows) == 0 {
 			continue
 		}
-
-		slices.SortFunc(rows, func(a, b models.Vacancy) int {
-			pa, pb := "", ""
-			if a.PostedAt != nil {
-				pa = *a.PostedAt
-			}
-			if b.PostedAt != nil {
-				pb = *b.PostedAt
-			}
-			if pa != pb {
-				return cmp.Compare(pb, pa)
-			}
-			return cmp.Compare(b.ID, a.ID)
-		})
 
 		bucket := make([]HydrationCandidate, 0, len(rows))
 		for _, row := range rows {
@@ -174,47 +178,77 @@ func ApplyVacancyHydrations(ctx context.Context, updates []HydrationUpdate, fail
 		}
 
 		cleaned := scraper.StripHTML(u.Description)
-		if len(cleaned) < 20 {
+		if utf8.RuneCountInString(cleaned) < 20 {
+			nextAttempts := existing.HydrationAttempts + 1
+			values := db.Values{
+				"hydration_attempts": nextAttempts,
+				"updated_at":         now,
+			}
+			if nextAttempts >= maxHydrationAttempts {
+				values["hydration_next_at"] = nil
+			} else {
+				values["hydration_next_at"] = now.Add(hydrationBackoff(nextAttempts))
+			}
 			if _, err := db.Table("vacancies").
 				WhereEq("id", existing.ID).
-				Update(ctx, db.Values{
-					"hydration_attempts": maxHydrationAttempts,
-					"hydration_next_at":  nil,
-					"updated_at":         now,
-				}); err != nil {
-				return result, fmt.Errorf("retire empty hydration %d: %w", existing.ID, err)
+				Update(ctx, values); err != nil {
+				return result, fmt.Errorf("backoff short hydration %d: %w", existing.ID, err)
 			}
 			result.FailedRecorded++
 			continue
 		}
 
-		reqs := make([]string, 0, len(u.Requirements))
-		for _, item := range u.Requirements {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				reqs = append(reqs, trimmed)
-			}
-		}
+		reqs := scraper.DedupeStrings(u.Requirements, 10)
 		if len(reqs) == 0 {
 			reqs = scraper.ExtractRequirements(u.Description)
 		}
 
+		category := scraper.InferCategory(existing.Category, existing.Title, "")
 		tags := scraper.ExtractSkillTags(existing.Tags.V, existing.Title, cleaned)
 		applyEmail := existing.ApplyEmail
 		if applyEmail == nil {
-			applyEmail = scraper.ExtractApplyEmail(u.Description)
+			applyEmail = scraper.ExtractApplyEmail(cleaned)
+		}
+
+		values := db.Values{
+			"category":           category,
+			"description":        cleaned,
+			"requirements":       db.NewJSON(reqs),
+			"tags":               db.NewJSON(tags),
+			"apply_email":        applyEmail,
+			"hydration_attempts": 0,
+			"hydration_next_at":  nil,
+			"updated_at":         now,
+		}
+
+		// Backfill structured salary only when missing so numeric feed salaries are never downgraded.
+		if existing.SalaryMin == nil && existing.SalaryMax == nil {
+			parsedSalary := scraper.ParseSalary(u.Salary, cleaned)
+			if parsedSalary.Min != nil || parsedSalary.Max != nil {
+				values["salary"] = parsedSalary.Display
+				values["salary_min"] = parsedSalary.Min
+				values["salary_max"] = parsedSalary.Max
+				values["salary_currency"] = parsedSalary.Currency
+				values["salary_period"] = parsedSalary.Period
+			}
+		}
+
+		if existing.WorkplaceType == models.WorkplaceOnSite && strings.TrimSpace(u.WorkplaceType) != "" {
+			inferredWP := scraper.InferWorkplaceType(u.WorkplaceType, "", "")
+			if inferredWP != models.WorkplaceOnSite {
+				values["workplace_type"] = inferredWP
+			}
+		}
+		if existing.EmploymentType == models.EmploymentFullTime && strings.TrimSpace(u.EmploymentType) != "" {
+			inferredEmp := scraper.InferEmploymentType(u.EmploymentType)
+			if inferredEmp != models.EmploymentFullTime {
+				values["employment_type"] = inferredEmp
+			}
 		}
 
 		if _, err := db.Table("vacancies").
 			WhereEq("id", existing.ID).
-			Update(ctx, db.Values{
-				"description":        cleaned,
-				"requirements":       db.NewJSON(reqs),
-				"tags":               db.NewJSON(tags),
-				"apply_email":        applyEmail,
-				"hydration_attempts": 0,
-				"hydration_next_at":  nil,
-				"updated_at":         now,
-			}); err != nil {
+			Update(ctx, values); err != nil {
 			return result, fmt.Errorf("update hydrated vacancy %d: %w", existing.ID, err)
 		}
 		result.Hydrated++
@@ -225,7 +259,7 @@ func ApplyVacancyHydrations(ctx context.Context, updates []HydrationUpdate, fail
 		if err != nil {
 			continue
 		}
-		if existing.Description != nil && strings.TrimSpace(*existing.Description) != "" {
+		if !isVacancyUnhydratedOrTeaser(existing) {
 			continue
 		}
 
@@ -292,12 +326,11 @@ func hydrateATSSourceVacancies(
 		WhereEq("is_active", true).
 		WhereIn("external_id", extIDs).
 		Where("hydration_attempts", "<", maxHydrationAttempts).
-		WhereGroup(func(g *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
-			return g.WhereNull("description").OrWhere("description", "=", "")
-		}).
+		WhereRaw(needsHydrationSQL).
 		WhereGroup(func(g *model.Builder[models.Vacancy]) *model.Builder[models.Vacancy] {
 			return g.WhereNull("hydration_next_at").OrWhere("hydration_next_at", "<=", now)
 		}).
+		OrderByRaw("posted_at_ts DESC NULLS LAST").
 		OrderByDesc("id").
 		Limit(maxHydrate).
 		Get(ctx)
@@ -321,34 +354,45 @@ func hydrateATSSourceVacancies(
 			select {
 			case <-ctx.Done():
 				timer.Stop()
+				if len(updates) > 0 || len(failures) > 0 {
+					flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					if _, flushErr := ApplyVacancyHydrations(flushCtx, updates, failures); flushErr != nil {
+						slog.Warn("flush partial ATS hydrations failed", "provider", source.Provider, "error", flushErr)
+					}
+					cancel()
+				}
 				return
 			case <-timer.C:
 			}
 		}
 
 		var rawHTML string
+		var reqs []string
 		var fetchErr error
 		switch strings.ToLower(strings.TrimSpace(source.Provider)) {
 		case models.ScraperProviderWorkable:
-			rawHTML, fetchErr = scraper.FetchWorkableDetail(ctx, timeout, source.BoardSlug, *row.ExternalID)
+			rawHTML, reqs, fetchErr = scraper.FetchWorkableDetail(ctx, timeout, source.BoardSlug, *row.ExternalID)
 		case models.ScraperProviderSmartRecruiters:
-			rawHTML, fetchErr = scraper.FetchSmartRecruitersDetail(ctx, timeout, source.BoardSlug, *row.ExternalID)
+			rawHTML, reqs, fetchErr = scraper.FetchSmartRecruitersDetail(ctx, timeout, source.BoardSlug, *row.ExternalID)
 		}
 		if fetchErr != nil {
 			msg := fetchErr.Error()
-			permanent := strings.Contains(msg, "HTTP 403") || strings.Contains(msg, "HTTP 404") || strings.Contains(msg, "HTTP 410")
+			permanent := strings.Contains(msg, "HTTP 404") || strings.Contains(msg, "HTTP 410")
 			failures = append(failures, HydrationFailure{ID: row.ID, Permanent: permanent})
 			continue
 		}
 		if strings.TrimSpace(rawHTML) == "" {
-			failures = append(failures, HydrationFailure{ID: row.ID, Permanent: true})
+			failures = append(failures, HydrationFailure{ID: row.ID, Permanent: false})
 			continue
 		}
 		updates = append(updates, HydrationUpdate{
-			ID:          row.ID,
-			Description: rawHTML,
+			ID:           row.ID,
+			Description:  rawHTML,
+			Requirements: reqs,
 		})
 	}
 
-	_, _ = ApplyVacancyHydrations(ctx, updates, failures)
+	if _, applyErr := ApplyVacancyHydrations(ctx, updates, failures); applyErr != nil {
+		slog.Warn("apply ATS hydrations failed", "provider", source.Provider, "board", source.BoardSlug, "error", applyErr)
+	}
 }

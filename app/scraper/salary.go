@@ -18,7 +18,7 @@ type ParsedSalary struct {
 
 var (
 	salaryCurrencyRangeRe = regexp.MustCompile(`(?i)(Rp\.?|IDR|S\$|SGD|A\$|AUD|RM|MYR|USD|EUR|GBP|\$|€|£)\s*([0-9][0-9.,]*(?:\s*(?:k|rb|ribu|jt|juta|m))?)(?:\s*(?:-|to|s\/d|sd|sampai|hingga|–|—)\s*(?:Rp\.?|IDR|S\$|SGD|A\$|AUD|RM|MYR|USD|EUR|GBP|\$|€|£)?\s*([0-9][0-9.,]*(?:\s*(?:k|rb|ribu|jt|juta|m))?))?(?:\s*\+)?(?:\s*(?:\/|per)\s*(month|mo|bulan|bln|year|yr|tahun|thn|annum|hour|hr|jam))?`)
-	salaryKeywordLineRe   = regexp.MustCompile(`(?i)(gaji|salary|compensation|pay|remuneration|benefit|rp\.?|idr|sgd|usd|eur|gbp|\$|€|£)`)
+	salaryKeywordLineRe   = regexp.MustCompile(`(?i)(gaji|salary|kompensasi|upah|penghasilan|thp|take\s*home\s*pay|compensation|pay|remuneration|benefit|rp\.?|idr|sgd|usd|eur|gbp|\$|€|£)`)
 )
 
 // ParseSalary extracts structured compensation data from explicit salary strings or description text.
@@ -82,7 +82,16 @@ func NewStructuredSalary(minVal, maxVal *int64, currency, period string) ParsedS
 }
 
 func parseSalaryFragment(raw string) (ParsedSalary, bool) {
-	matches := salaryCurrencyRangeRe.FindStringSubmatch(raw)
+	allMatches := salaryCurrencyRangeRe.FindAllStringSubmatch(raw, 5)
+	for _, matches := range allMatches {
+		if parsed, ok := parseSalaryMatch(raw, matches); ok {
+			return parsed, true
+		}
+	}
+	return ParsedSalary{}, false
+}
+
+func parseSalaryMatch(raw string, matches []string) (ParsedSalary, bool) {
 	if len(matches) == 0 {
 		return ParsedSalary{}, false
 	}
@@ -92,14 +101,23 @@ func parseSalaryFragment(raw string) (ParsedSalary, bool) {
 		return ParsedSalary{}, false
 	}
 
-	minParsed, ok := parseScaledNumber(matches[2], cur)
+	minToken := matches[2]
+	maxToken := matches[3]
+	// Inherit trailing unit multiplier on shorthand ranges like "Rp 8 - 12 juta" or "$120 - 150k".
+	if strings.TrimSpace(maxToken) != "" && extractScaleSuffix(minToken) == "" {
+		if sharedSuffix := extractScaleSuffix(maxToken); sharedSuffix != "" && !strings.ContainsAny(minToken, ".,") {
+			minToken = strings.TrimSpace(minToken) + sharedSuffix
+		}
+	}
+
+	minParsed, ok := parseScaledNumber(minToken, cur)
 	if !ok || minParsed <= 0 {
 		return ParsedSalary{}, false
 	}
 
 	var maxPtr *int64
-	if strings.TrimSpace(matches[3]) != "" {
-		if maxParsed, okMax := parseScaledNumber(matches[3], cur); okMax && maxParsed > 0 {
+	if strings.TrimSpace(maxToken) != "" {
+		if maxParsed, okMax := parseScaledNumber(maxToken, cur); okMax && maxParsed > 0 {
 			if maxParsed < minParsed {
 				minParsed, maxParsed = maxParsed, minParsed
 			}
@@ -116,6 +134,16 @@ func parseSalaryFragment(raw string) (ParsedSalary, bool) {
 		Currency: &cur,
 		Period:   &per,
 	}, true
+}
+
+func extractScaleSuffix(token string) string {
+	clean := strings.ToLower(strings.TrimSpace(token))
+	for _, suffix := range []string{"juta", "jt", "ribu", "rb", "k", "m"} {
+		if strings.HasSuffix(clean, suffix) {
+			return suffix
+		}
+	}
+	return ""
 }
 
 func parseScaledNumber(token string, currency string) (int64, bool) {
@@ -378,7 +406,7 @@ func EstimateMonthlyUSD(amount int64, currency, period string) int64 {
 func isGenericSalaryLabel(raw string) bool {
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	switch lower {
-	case "", "competitive", "negotiable", "dirahasiakan", "undisclosed", "n/a", "-":
+	case "", "competitive", "negotiable", "dirahasiakan", "undisclosed", "umr", "umk", "n/a", "-":
 		return true
 	default:
 		return false

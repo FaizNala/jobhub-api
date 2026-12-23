@@ -11,7 +11,7 @@ import (
 )
 
 func TestBuildHunterPlanPayloadIncludesOpenRouterFileParser(t *testing.T) {
-	pricing := models.AIModelPricing{ModelID: "deepseek/deepseek-v3.2"}
+	pricing := models.AIModelConfig{ModelID: "deepseek/deepseek-v3.2"}
 	attachment := &HunterAttachment{Name: "nala-cv.pdf", Data: []byte("%PDF-1.4\nresume bytes")}
 
 	payload := buildHunterPlanPayload("https://openrouter.ai/api/v1", pricing, "Update CV Studio and find jobs", nil, attachment)
@@ -211,11 +211,11 @@ func TestBuildHunterPlanMessagesExtractsPDFFor9RouterAndPreservesHistoryVacancyI
 		t.Fatalf("did not expect base64 PDF fallback when text extracted cleanly, got %s", raw)
 	}
 
-	payload := buildHunterToolPayload("http://localhost:20128/v1", models.AIModelPricing{ModelID: "9r-combo"}, msgs, true, "auto", true)
+	payload := buildHunterToolPayload("http://localhost:20128/v1", models.AIModelConfig{ModelID: "9r-combo"}, msgs, true, "auto", true)
 	if maxTok, ok := payload["max_tokens"].(int); !ok || maxTok < 2400 {
 		t.Fatalf("expected expanded max_tokens >= 2400, got %v", payload["max_tokens"])
 	}
-	reqPayload := buildHunterToolPayload("http://localhost:20128/v1", models.AIModelPricing{ModelID: "9r-combo"}, msgs, false, "required", true)
+	reqPayload := buildHunterToolPayload("http://localhost:20128/v1", models.AIModelConfig{ModelID: "9r-combo"}, msgs, false, "required", true)
 	if reqPayload["tool_choice"] != "required" {
 		t.Fatalf("expected tool_choice=required when requested, got %v", reqPayload["tool_choice"])
 	}

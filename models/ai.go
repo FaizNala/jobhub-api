@@ -11,17 +11,17 @@ const (
 	AITierDeep     = "deep"
 )
 
-type AIModelPricing struct {
-	ModelID                  string            `json:"model_id"`
-	FallbackModels           db.JSON[[]string] `json:"fallback_models"`
-	Tier                     string            `json:"tier"`
-	InputMicroUSDPer1M       int64             `json:"input_micro_usd_per_1m"`
-	CachedInputMicroUSDPer1M int64             `json:"cached_input_micro_usd_per_1m"`
-	OutputMicroUSDPer1M      int64             `json:"output_micro_usd_per_1m"`
-	MaxContextTokens         int               `json:"max_context_tokens"`
-	MaxOutputTokens          int               `json:"max_output_tokens"`
-	MarkupBps                int               `json:"markup_bps"`
-	SupportsJSONSchema       bool              `json:"supports_json_schema"`
+// AIModelConfig holds runtime AI model and token-rate settings loaded from environment config.
+type AIModelConfig struct {
+	ModelID                  string `json:"model_id"`
+	Tier                     string `json:"tier"`
+	InputMicroUSDPer1M       int64  `json:"input_micro_usd_per_1m"`
+	CachedInputMicroUSDPer1M int64  `json:"cached_input_micro_usd_per_1m"`
+	OutputMicroUSDPer1M      int64  `json:"output_micro_usd_per_1m"`
+	MaxContextTokens         int    `json:"max_context_tokens"`
+	MaxOutputTokens          int    `json:"max_output_tokens"`
+	MarkupBps                int    `json:"markup_bps"`
+	SupportsJSONSchema       bool   `json:"supports_json_schema"`
 }
 
 type CVAuditRewrite struct {

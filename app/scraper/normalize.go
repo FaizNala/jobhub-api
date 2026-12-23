@@ -45,8 +45,9 @@ var (
 	listItemCloseRe    = regexp.MustCompile(`(?i)</li>`)
 	anyHTMLTagRe       = regexp.MustCompile(`<[^>]+>`)
 	emailFinderRe      = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
-	reqHeadingRe       = regexp.MustCompile(`(?i)(requirement|qualification|what you'?ll need|who you are|you have|skills|kualifikasi|persyaratan|syarat|kriteria)`)
-	otherSectionRe     = regexp.MustCompile(`(?i)^(benefit|perks|about us|tentang kami|tanggung jawab|responsibilities|what you'?ll do|our team|how to apply|cara melamar)`)
+	reqHeadingRe       = regexp.MustCompile(`(?i)(requirement|qualification|what you'?ll need|what we'?re looking for|you bring|who you are|you have|must have|skills|keahlian|kompetensi|kualifikasi|persyaratan|syarat|kriteria|pendidikan\s*(&|dan)\s*pengalaman)`)
+	otherSectionRe     = regexp.MustCompile(`(?i)^(benefit|perks|fasilitas|tunjangan|about us|about the company|tentang kami|tentang perusahaan|tanggung jawab|responsibilities|what you'?ll do|deskripsi pekerjaan|job description|ringkasan|overview|our team|how to apply|cara melamar|lokasi|gaji|catatan|notes)`)
+	numberedBulletRe   = regexp.MustCompile(`^\d{1,2}[.)]\s+`)
 )
 
 type skillPattern struct {
@@ -102,6 +103,38 @@ var catalogSkillPatterns = []skillPattern{
 	{"legal", "Legal"},
 	{"hukum", "Legal"},
 	{"administrasi", "Administration"},
+	{"java", "Java"},
+	{"php", "PHP"},
+	{"laravel", "Laravel"},
+	{"vue", "Vue.js"},
+	{"tailwind", "Tailwind CSS"},
+	{"rest api", "REST API"},
+	{"graphql", "GraphQL"},
+	{"redis", "Redis"},
+	{"mongodb", "MongoDB"},
+	{"power bi", "Power BI"},
+	{"tableau", "Tableau"},
+	{"photoshop", "Photoshop"},
+	{"illustrator", "Illustrator"},
+	{"canva", "Canva"},
+	{"capcut", "CapCut"},
+	{"tiktok", "TikTok"},
+	{"google analytics", "Analytics"},
+	{"hubspot", "HubSpot"},
+	{"salesforce", "Salesforce"},
+	{"myob", "MYOB"},
+	{"odoo", "Odoo"},
+	{"erp", "ERP"},
+	{"inventory", "Inventory"},
+	{"procurement", "Procurement"},
+	{"purchasing", "Purchasing"},
+	{"kasir", "POS"},
+	{"barista", "Barista"},
+	{"espresso", "Espresso"},
+	{"haccp", "HACCP"},
+	{"microsoft office", "MS Office"},
+	{"english", "English"},
+	{"mandarin", "Mandarin"},
 }
 
 type locationRule struct {
@@ -160,8 +193,14 @@ var countryInferenceRules = []locationRule{
 	{"ho chi minh", "VN"},
 }
 
+const maxDescriptionRunes = 20000
+
 // StripHTML converts HTML job descriptions into clean readable plain text while preserving paragraph breaks.
 func StripHTML(raw string) string {
+	return stripHTMLWithLimit(raw, maxDescriptionRunes)
+}
+
+func stripHTMLWithLimit(raw string, maxRunes int) string {
 	unescaped := html.UnescapeString(raw)
 	if strings.TrimSpace(unescaped) == "" {
 		return ""
@@ -193,9 +232,12 @@ func StripHTML(raw string) string {
 	}
 
 	result := strings.TrimSpace(strings.Join(lines, "\n"))
+	if maxRunes <= 0 {
+		return result
+	}
 	runes := []rune(result)
-	if len(runes) > 3500 {
-		return strings.TrimSpace(string(runes[:3500])) + "..."
+	if len(runes) > maxRunes {
+		return strings.TrimSpace(string(runes[:maxRunes])) + "..."
 	}
 	return result
 }
@@ -244,26 +286,106 @@ func InferEmploymentType(raw string) string {
 
 // InferCategory maps bilingual role titles and team tags across 8 broad categories with safe "general" fallback.
 func InferCategory(fallbackCategory, title, team string) string {
-	combined := strings.ToLower(title + " " + team)
-	switch {
-	case containsAny(combined, "product manager", "product owner", "product director", "head of product", "vp of product", "product lead", "chief product", "scrum", "project manager"):
-		return "product"
-	case containsAny(combined, "design", "ui/ux", "ux", "ui ", "illustrator", "graphic", "desain", "dkv"):
-		return "design"
-	case containsAny(combined, "marketing", "seo", "sem", "growth", "brand", "social media", "copywriter", "content", "pemasaran", "digital marketing"):
-		return "marketing"
-	case containsAny(combined, "sales", "business development", "account executive", "account manager", "penjualan", "telemarketing"):
-		return "sales"
-	case containsAny(combined, "finance", "account", "akuntansi", "akuntan", "tax", "pajak", "audit", "legal", "hukum", "treasury"):
-		return "finance"
-	case containsAny(combined, "operations", "operasional", "human resource", "hr ", "hrd", "people", "recruit", "rekrutmen", "admin", "administrasi", "supply chain", "logistics", "logistik", "warehouse", "gudang", "customer service", "support"):
-		return "operations"
-	case containsAny(combined, "engineer", "developer", "software", "backend", "frontend", "fullstack", "devops", "mobile", "data", "analyst", "qa ", "quality assurance", "cyber", "it ", "cloud", "programmer", "sistem"):
-		return "tech"
-	case strings.TrimSpace(fallbackCategory) != "":
+	titleLower := strings.ToLower(strings.TrimSpace(title))
+	// Classify unambiguous non-tech titles before consulting tags so noisy tags (e.g. "IT" on Satpam) cannot misroute them.
+	if cat := inferNonTechTitleCategory(titleLower); cat != "" {
+		return cat
+	}
+	if cat := inferCategoryFromText(titleLower); cat != "" {
+		return cat
+	}
+	teamLower := strings.ToLower(strings.TrimSpace(team))
+	if cat := inferCategoryFromText(teamLower); cat != "" {
+		return cat
+	}
+	if strings.TrimSpace(fallbackCategory) != "" {
 		return normalizeKnownCategory(fallbackCategory)
-	default:
+	}
+	return "general"
+}
+
+func inferNonTechTitleCategory(title string) string {
+	switch {
+	case containsWordOrPhrase(title, "satpam"),
+		containsWordOrPhrase(title, "security guard"),
+		containsWordOrPhrase(title, "kasir"),
+		containsWordOrPhrase(title, "cashier"),
+		containsWordOrPhrase(title, "cook"),
+		containsWordOrPhrase(title, "chef"),
+		containsWordOrPhrase(title, "koki"),
+		containsWordOrPhrase(title, "barista"),
+		containsWordOrPhrase(title, "waiter"),
+		containsWordOrPhrase(title, "pelayan"),
+		containsWordOrPhrase(title, "crew outlet"),
+		containsWordOrPhrase(title, "therapist"),
+		containsWordOrPhrase(title, "terapis"),
+		containsWordOrPhrase(title, "guru"),
+		containsWordOrPhrase(title, "teacher"),
+		containsWordOrPhrase(title, "tutor"),
+		containsWordOrPhrase(title, "receptionist"),
+		containsWordOrPhrase(title, "front office"),
+		containsWordOrPhrase(title, "cleaning service"),
+		containsWordOrPhrase(title, "housekeeping"),
+		containsWordOrPhrase(title, "driver"),
+		containsWordOrPhrase(title, "kurir"),
+		containsWordOrPhrase(title, "supir"),
+		containsWordOrPhrase(title, "daily worker"),
+		containsWordOrPhrase(title, "maintenance bangunan"):
 		return "general"
+	case containsWordOrPhrase(title, "collector"),
+		containsWordOrPhrase(title, "penagihan"),
+		containsWordOrPhrase(title, "field collector"):
+		return "finance"
+	case containsWordOrPhrase(title, "hse"),
+		containsWordOrPhrase(title, "ehs"),
+		containsWordOrPhrase(title, "safety and environment"),
+		containsWordOrPhrase(title, "health, safety"),
+		containsWordOrPhrase(title, "k3"),
+		containsWordOrPhrase(title, "regulatory affairs"),
+		containsWordOrPhrase(title, "warehouse"),
+		containsWordOrPhrase(title, "gudang"),
+		containsWordOrPhrase(title, "logistik"),
+		containsWordOrPhrase(title, "logistics"),
+		containsWordOrPhrase(title, "supply chain"):
+		return "operations"
+	case containsWordOrPhrase(title, "e-commerce"),
+		containsWordOrPhrase(title, "ecommerce"):
+		return "marketing"
+	case containsWordOrPhrase(title, "teknisi hp"),
+		containsWordOrPhrase(title, "teknisi ac"),
+		containsWordOrPhrase(title, "teknisi listrik"):
+		return "operations"
+	default:
+		return ""
+	}
+}
+
+func inferCategoryFromText(text string) string {
+	if text == "" {
+		return ""
+	}
+	switch {
+	case containsAny(text, "product manager", "product owner", "product director", "head of product", "vp of product", "product lead", "chief product", "scrum", "project manager", "project lead", "project management"):
+		return "product"
+	case containsAny(text, "design", "ui/ux", "illustrator", "graphic", "desain", "dkv") ||
+		containsWordOrPhrase(text, "ux") || containsWordOrPhrase(text, "ui"):
+		return "design"
+	case containsAny(text, "marketing", "growth", "brand", "social media", "copywriter", "content", "pemasaran", "digital marketing") ||
+		containsWordOrPhrase(text, "seo") || containsWordOrPhrase(text, "sem"):
+		return "marketing"
+	case containsAny(text, "sales", "business development", "account executive", "account manager", "penjualan", "telemarketing"):
+		return "sales"
+	case containsAny(text, "finance", "account", "akuntansi", "akuntan", "pajak", "audit", "legal", "hukum", "treasury") ||
+		containsWordOrPhrase(text, "tax"):
+		return "finance"
+	case containsAny(text, "operations", "operasional", "human resource", "people", "recruit", "rekrutmen", "administrasi", "supply chain", "logistics", "logistik", "warehouse", "gudang", "customer service") ||
+		containsWordOrPhrase(text, "hr") || containsWordOrPhrase(text, "hrd") || containsWordOrPhrase(text, "admin"):
+		return "operations"
+	case containsAny(text, "software", "backend", "frontend", "fullstack", "full stack", "devops", "mobile", "developer", "programmer", "cyber", "cloud", "network engineer", "data engineer", "data scientist", "data analyst", "business analyst", "qa engineer", "quality assurance", "sistem informasi", "information technology") ||
+		containsWordOrPhrase(text, "engineer") || containsWordOrPhrase(text, "qa") || containsWordOrPhrase(text, "data") || containsWordOrPhrase(text, "it"):
+		return "tech"
+	default:
+		return ""
 	}
 }
 
@@ -323,9 +445,13 @@ func NormalizeLocationDisplay(raw string) string {
 	return trimmed
 }
 
-// ExtractRequirements scans cleaned job description lines for concise requirement bullets.
+// ExtractRequirements scans cleaned job description lines for concise requirement bullets without premature truncation.
 func ExtractRequirements(rawOrPlain string) []string {
-	plain := StripHTML(rawOrPlain)
+	plain := stripHTMLWithLimit(rawOrPlain, 0)
+	return extractRequirementsFromPlain(plain)
+}
+
+func extractRequirementsFromPlain(plain string) []string {
 	if plain == "" {
 		return []string{}
 	}
@@ -341,7 +467,7 @@ func ExtractRequirements(rawOrPlain string) []string {
 			continue
 		}
 
-		isBullet := strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "• ")
+		isBullet := strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "• ") || numberedBulletRe.MatchString(trimmed)
 		if !isBullet && len([]rune(trimmed)) <= 70 {
 			if reqHeadingRe.MatchString(trimmed) {
 				inReqSection = true
@@ -353,7 +479,7 @@ func ExtractRequirements(rawOrPlain string) []string {
 			}
 		}
 
-		candidate := strings.TrimSpace(strings.TrimLeft(trimmed, "-*• "))
+		candidate := strings.TrimSpace(numberedBulletRe.ReplaceAllString(strings.TrimLeft(trimmed, "-*• "), ""))
 		runeLen := len([]rune(candidate))
 		if runeLen < 12 || runeLen > 180 {
 			continue
@@ -407,7 +533,13 @@ func ExtractApplyEmail(text string) *string {
 			strings.HasPrefix(lower, "no-reply@") ||
 			strings.HasPrefix(lower, "donotreply@") ||
 			strings.HasSuffix(lower, "@example.com") ||
-			strings.HasSuffix(lower, "@sentry.io") {
+			strings.HasSuffix(lower, "@sentry.io") ||
+			strings.HasSuffix(lower, "@wixpress.com") ||
+			strings.HasSuffix(lower, ".png") ||
+			strings.HasSuffix(lower, ".jpg") ||
+			strings.HasSuffix(lower, ".jpeg") ||
+			strings.HasSuffix(lower, ".svg") ||
+			strings.HasSuffix(lower, ".webp") {
 			continue
 		}
 		return &lower
@@ -447,7 +579,12 @@ func NormalizeVacancy(in NormalizedVacancy) (NormalizedVacancy, bool) {
 	}
 
 	var descPtr *string
-	plainDesc := StripHTML(rawDescText)
+	// Extract downstream signals from untruncated text so appended requirements, salary, and emails are never cut off.
+	fullPlainDesc := stripHTMLWithLimit(rawDescText, 0)
+	plainDesc := fullPlainDesc
+	if runed := []rune(fullPlainDesc); len(runed) > maxDescriptionRunes {
+		plainDesc = strings.TrimSpace(string(runed[:maxDescriptionRunes])) + "..."
+	}
 	if plainDesc != "" {
 		descPtr = &plainDesc
 	}
@@ -475,20 +612,20 @@ func NormalizeVacancy(in NormalizedVacancy) (NormalizedVacancy, bool) {
 			parsedSalary.Display = limitRunes(in.Salary, 80)
 		}
 	} else {
-		parsedSalary = ParseSalary(in.Salary, plainDesc)
+		parsedSalary = ParseSalary(in.Salary, fullPlainDesc)
 	}
 
 	category := InferCategory(in.Category, title, strings.Join(in.Tags, " "))
-	tags := ExtractSkillTags(in.Tags, title, plainDesc)
+	tags := ExtractSkillTags(in.Tags, title, fullPlainDesc)
 
 	reqs := cleanStringSlice(in.Requirements, 10)
-	if len(reqs) == 0 && rawDescText != "" {
-		reqs = ExtractRequirements(rawDescText)
+	if len(reqs) == 0 && fullPlainDesc != "" {
+		reqs = extractRequirementsFromPlain(fullPlainDesc)
 	}
 
 	applyEmail := in.ApplyEmail
-	if applyEmail == nil && plainDesc != "" {
-		applyEmail = ExtractApplyEmail(plainDesc)
+	if applyEmail == nil && fullPlainDesc != "" {
+		applyEmail = ExtractApplyEmail(fullPlainDesc)
 	}
 
 	dedupeHash := in.DedupeHash
@@ -529,6 +666,11 @@ func buildInitial(company string) string {
 		}
 	}
 	return "J"
+}
+
+// DedupeStrings trims, deduplicates case-insensitively, and caps a slice of labels or requirement bullets.
+func DedupeStrings(items []string, limit int) []string {
+	return cleanStringSlice(items, limit)
 }
 
 func cleanStringSlice(items []string, limit int) []string {

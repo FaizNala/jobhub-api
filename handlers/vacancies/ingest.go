@@ -136,6 +136,19 @@ func AckScrapeTarget(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{"data": updated})
 }
 
+const maxScraperBodyBytes int64 = 2 << 20
+
+func readBoundedBody(r *web.Request, maxBytes int64) ([]byte, bool, error) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, true, nil
+	}
+	return body, false, nil
+}
+
 // IngestWebhook verifies HMAC signature and replay timestamp before batch-upserting scraped vacancies.
 //
 //	@Summary	Ingest vacancies from external scraper worker
@@ -147,12 +160,17 @@ func AckScrapeTarget(r *web.Request) *web.Response {
 //	@Param		payload				body		ScraperWebhookInput	true	"Normalized vacancy batch"
 //	@Success	200					{object}	ScraperWebhookResponse
 //	@Failure	401					{object}	system.ErrorResponse
+//	@Failure	413					{object}	system.ErrorResponse
 //	@Failure	422					{object}	system.ValidationErrorResponse
 //	@Router		/v1/internal/scraper/webhook [post]
 func IngestWebhook(r *web.Request) *web.Response {
-	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	rawBody, tooLarge, err := readBoundedBody(r, maxScraperBodyBytes)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if tooLarge {
+		return web.JSON(map[string]any{"message": "Scraper payload exceeds 2 MiB limit."}).
+			WithStatus(http.StatusRequestEntityTooLarge)
 	}
 
 	cfg := services.From(r).Scraper
@@ -212,10 +230,14 @@ func ListUnhydratedVacancies(r *web.Request) *web.Response {
 			WithStatus(http.StatusUnauthorized)
 	}
 
-	limit := 60
+	maxBatch := cfg.MaxBatchSize
+	if maxBatch <= 0 {
+		maxBatch = 100
+	}
+	limit := min(60, maxBatch)
 	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
 		if parsedLimit, err := strconv.Atoi(rawLimit); err == nil && parsedLimit > 0 {
-			limit = min(parsedLimit, 200)
+			limit = min(parsedLimit, maxBatch)
 		}
 	}
 
@@ -237,12 +259,17 @@ func ListUnhydratedVacancies(r *web.Request) *web.Response {
 //	@Param		payload				body		HydrationUpdatesInput	true	"Hydration updates and failure classifications"
 //	@Success	200					{object}	ScraperHydrateResponse
 //	@Failure	401					{object}	system.ErrorResponse
+//	@Failure	413					{object}	system.ErrorResponse
 //	@Failure	422					{object}	system.ValidationErrorResponse
 //	@Router		/v1/internal/scraper/hydrate [post]
 func HydrateVacancies(r *web.Request) *web.Response {
-	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	rawBody, tooLarge, err := readBoundedBody(r, maxScraperBodyBytes)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if tooLarge {
+		return web.JSON(map[string]any{"message": "Hydration payload exceeds 2 MiB limit."}).
+			WithStatus(http.StatusRequestEntityTooLarge)
 	}
 
 	cfg := services.From(r).Scraper

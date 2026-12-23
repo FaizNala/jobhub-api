@@ -1048,3 +1048,268 @@ func TestHydrationRoundRobinAndBackoffStateMachine(t *testing.T) {
 		}
 	}
 }
+
+func TestReScrapeAndCrossSourceDedupePreserveAndEnrichRichFields(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	today := time.Now().UTC().Format("2006-01-02")
+	longDesc := strings.Repeat("Build resilient backend services with Go, PostgreSQL, and clean automated testing. ", 6)
+	richURL := "https://id.jobstreet.com/id/job/js-rich-1"
+	richSalary := "Rp 18.000.000 - Rp 25.000.000/bulan"
+	email := "hr@richcorp.id"
+
+	if _, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Backend Engineer",
+			Company:        "RichCorp",
+			Location:       "Jakarta, Indonesia",
+			WorkplaceType:  models.WorkplaceHybrid,
+			Salary:         richSalary,
+			Description:    &longDesc,
+			Requirements:   []string{"Minimal 3 tahun pengalaman Go"},
+			Tags:           []string{"Go", "PostgreSQL"},
+			ApplyEmail:     &email,
+			PostedAt:       &today,
+			SourceProvider: "jobstreet",
+			ExternalID:     "js-rich-1",
+			RawURL:         &richURL,
+		},
+	}); err != nil {
+		t.Fatalf("seed rich vacancy: %v", err)
+	}
+
+	// Re-scrape with a short teaser and default Competitive salary must preserve hydrated rich fields.
+	shortTeaser := "Short teaser from list page."
+	if _, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Backend Engineer",
+			Company:        "RichCorp",
+			Location:       "Jakarta, Indonesia",
+			Salary:         "Competitive",
+			Description:    &shortTeaser,
+			PostedAt:       &today,
+			SourceProvider: "jobstreet",
+			ExternalID:     "js-rich-1",
+			RawURL:         &richURL,
+		},
+	}); err != nil {
+		t.Fatalf("re-upsert teaser: %v", err)
+	}
+
+	reloaded, err := model.Query[models.Vacancy]().WhereEq("external_id", "js-rich-1").First(ctx)
+	if err != nil {
+		t.Fatalf("reload rich vacancy: %v", err)
+	}
+	if reloaded.Description == nil || !strings.Contains(*reloaded.Description, "resilient backend services") {
+		t.Fatalf("expected hydrated description preserved, got %v", reloaded.Description)
+	}
+	if len(reloaded.Requirements.V) == 0 || reloaded.SalaryMin == nil || reloaded.ApplyEmail == nil || *reloaded.ApplyEmail != email {
+		t.Fatalf("expected requirements, salary_min, and apply_email preserved, got req=%v min=%v email=%v", reloaded.Requirements.V, reloaded.SalaryMin, reloaded.ApplyEmail)
+	}
+	if reloaded.WorkplaceType != models.WorkplaceHybrid {
+		t.Fatalf("expected Hybrid workplace preserved, got %q", reloaded.WorkplaceType)
+	}
+
+	// Cross-source collision: seed skeleton first, then ingest richer duplicate from another provider.
+	skeletonDesc := "Short listing snippet."
+	skelURL := "https://glints.com/id/job/sk-1"
+	if _, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Product Analyst",
+			Company:        "SkelCo",
+			Location:       "Bandung, Indonesia",
+			Description:    &skeletonDesc,
+			PostedAt:       &today,
+			SourceProvider: "glints",
+			ExternalID:     "sk-1",
+			RawURL:         &skelURL,
+		},
+	}); err != nil {
+		t.Fatalf("seed skeleton vacancy: %v", err)
+	}
+
+	enrichedURL := "https://dealls.com/loker/pa-skelco"
+	enrichedDesc := strings.Repeat("Analyze user funnels with SQL, cohorts, and weekly product experiments. ", 6)
+	enrichedSalary := "Rp 12.000.000 - Rp 16.000.000/bulan"
+	if _, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Product Analyst",
+			Company:        "SkelCo",
+			Location:       "Bandung, Indonesia",
+			Salary:         enrichedSalary,
+			Description:    &enrichedDesc,
+			Requirements:   []string{"Proficient in SQL and funnel analytics"},
+			PostedAt:       &today,
+			SourceProvider: "dealls",
+			ExternalID:     "dl-rich-2",
+			RawURL:         &enrichedURL,
+		},
+	}); err != nil {
+		t.Fatalf("upsert richer cross-source posting: %v", err)
+	}
+
+	count, err := model.Query[models.Vacancy]().WhereEq("company", "SkelCo").Count(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("expected 1 deduplicated SkelCo row, got %d (err=%v)", count, err)
+	}
+	skelRow, err := model.Query[models.Vacancy]().WhereEq("company", "SkelCo").First(ctx)
+	if err != nil {
+		t.Fatalf("load SkelCo row: %v", err)
+	}
+	if skelRow.Description == nil || !strings.Contains(*skelRow.Description, "user funnels") || skelRow.SalaryMin == nil || len(skelRow.Requirements.V) == 0 {
+		t.Fatalf("expected skeleton row enriched by richer cross-source posting, got desc=%v min=%v req=%v", skelRow.Description, skelRow.SalaryMin, skelRow.Requirements.V)
+	}
+}
+
+func TestHydrationTeaserQueueShortBackoffBackfillAndOversize413(t *testing.T) {
+	const secret = "test-scraper-secret"
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"SCRAPER_WEBHOOK_SECRET": secret,
+	}))
+	client.Freeze()
+	ctx := client.Context()
+
+	today := date.Now(ctx).UTC().Format("2006-01-02")
+	teaserText := "Cari kasir outlet shift pagi dan malam di Surabaya."
+	teaserURL := "https://id.jobstreet.com/id/job/teaser-1"
+	if _, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+		{
+			Title:          "Kasir Outlet",
+			Company:        "Warung Kopi",
+			Location:       "Surabaya, Indonesia",
+			Description:    &teaserText,
+			PostedAt:       &today,
+			SourceProvider: "jobstreet",
+			ExternalID:     "teaser-1",
+			RawURL:         &teaserURL,
+		},
+	}); err != nil {
+		t.Fatalf("seed teaser vacancy: %v", err)
+	}
+
+	candidates, err := actions.ListUnhydratedVacancies(ctx, 10)
+	if err != nil {
+		t.Fatalf("list unhydrated teasers: %v", err)
+	}
+	if len(candidates) != 1 || candidates[0].ExternalID != "teaser-1" {
+		t.Fatalf("expected short teaser row queued for hydration, got %+v", candidates)
+	}
+
+	// Short <20 rune response must back off transiently instead of retiring permanently on attempt 1.
+	if _, err := actions.ApplyVacancyHydrations(ctx, []actions.HydrationUpdate{
+		{ID: candidates[0].ID, Description: "<p>Too short</p>"},
+	}, nil); err != nil {
+		t.Fatalf("apply short hydration: %v", err)
+	}
+	afterShort, err := model.Find[models.Vacancy](ctx, candidates[0].ID)
+	if err != nil {
+		t.Fatalf("reload after short hydration: %v", err)
+	}
+	if afterShort.HydrationAttempts != 1 || afterShort.HydrationNextAt == nil {
+		t.Fatalf("expected transient backoff attempt=1 with next_at, got attempts=%d next_at=%v", afterShort.HydrationAttempts, afterShort.HydrationNextAt)
+	}
+
+	// Valid hydration backfills numeric salary, dedupes requirements, and extracts email from cleaned text.
+	if _, err := actions.ApplyVacancyHydrations(ctx, []actions.HydrationUpdate{
+		{
+			ID:           candidates[0].ID,
+			Description:  "<p>Menangani kasir harian dan laporan penjualan. Gaji Rp 4.500.000 - Rp 5.500.000/bulan. Kirim ke rekrut@warungkopi.id</p>",
+			Requirements: []string{"Minimal SMA/SMK", "minimal sma/smk", "Teliti menghitung kas"},
+		},
+	}, nil); err != nil {
+		t.Fatalf("apply valid hydration: %v", err)
+	}
+	hydrated, err := model.Find[models.Vacancy](ctx, candidates[0].ID)
+	if err != nil {
+		t.Fatalf("reload hydrated teaser: %v", err)
+	}
+	if hydrated.SalaryMin == nil || *hydrated.SalaryMin != 4_500_000 {
+		t.Fatalf("expected salary_min backfilled to 4500000, got %v", hydrated.SalaryMin)
+	}
+	if len(hydrated.Requirements.V) != 2 {
+		t.Fatalf("expected deduped requirements len=2, got %+v", hydrated.Requirements.V)
+	}
+	if hydrated.ApplyEmail == nil || *hydrated.ApplyEmail != "rekrut@warungkopi.id" {
+		t.Fatalf("expected apply_email extracted from cleaned text, got %v", hydrated.ApplyEmail)
+	}
+
+	// Oversized webhook body (>2 MiB) returns 413 instead of misleading 401/422.
+	oversize := []byte(`{"vacancies":[{"title":"` + strings.Repeat("a", (2<<20)+1024) + `"}]}`)
+	ts := strconv.FormatInt(date.Now(ctx).UTC().Unix(), 10)
+	client.WithHeader("X-JobHub-Timestamp", ts).
+		WithHeader("X-JobHub-Signature", scraper.SignWebhook(secret, ts, oversize)).
+		PostBody("/api/v1/internal/scraper/webhook", "application/json", oversize).
+		AssertStatus(http.StatusRequestEntityTooLarge)
+}
+
+func TestLeverListsSalaryAndAshbyHTMLCompensationDecoding(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	httpclienttest.New(client).
+		Respond("api.lever.co/v0/postings/rich-lever*", httpclienttest.JSON([]map[string]any{
+			{
+				"id":               "lev-rich-1",
+				"text":             "Senior Backend Engineer",
+				"hostedUrl":        "https://jobs.lever.co/rich-lever/lev-rich-1",
+				"workplaceType":    "remote",
+				"descriptionPlain": "Own core payments infrastructure.",
+				"lists": []map[string]any{
+					{
+						"text":    "Requirements",
+						"content": "<li>5+ years experience with Go and PostgreSQL</li><li>Strong distributed systems fundamentals</li>",
+					},
+				},
+				"salaryRange": map[string]any{
+					"min":      90000,
+					"max":      120000,
+					"currency": "USD",
+					"interval": "per-year-salary",
+				},
+				"categories": map[string]any{
+					"allLocations": []string{"Singapore", "Jakarta"},
+					"team":         "Platform",
+					"commitment":   "Full-time",
+				},
+			},
+		})).
+		Respond("api.ashbyhq.com/posting-api/job-board/rich-ashby*", httpclienttest.JSON(map[string]any{
+			"jobs": []map[string]any{
+				{
+					"id":              "ash-rich-1",
+					"title":           "Product Designer",
+					"location":        "Remote",
+					"workplaceType":   "Remote",
+					"employmentType":  "FullTime",
+					"descriptionHtml": "<p>Shape our design system.</p><h3>Qualifications</h3><ul><li>3+ years designing Figma component libraries</li></ul>",
+					"jobUrl":          "https://jobs.ashbyhq.com/rich-ashby/ash-rich-1",
+					"team":            "Design",
+					"compensation": map[string]any{
+						"compensationTierSummary": "$80k - $100k/yr",
+					},
+				},
+			},
+		}))
+
+	cfg := services.ScraperConfig{Timeout: 5 * time.Second}
+	levItems, err := scraper.FetchSourceVacancies(ctx, cfg, models.VacancySource{
+		Provider: models.ScraperProviderLever, BoardSlug: "rich-lever", CompanyName: "RichLever",
+	})
+	if err != nil || len(levItems) != 1 {
+		t.Fatalf("expected 1 lever item, got len=%d err=%v", len(levItems), err)
+	}
+	if len(levItems[0].Requirements) < 2 || levItems[0].SalaryMin == nil || *levItems[0].SalaryMin != 90000 {
+		t.Fatalf("expected lever requirements and salaryRange decoded, got req=%+v min=%v", levItems[0].Requirements, levItems[0].SalaryMin)
+	}
+
+	ashItems, err := scraper.FetchSourceVacancies(ctx, cfg, models.VacancySource{
+		Provider: models.ScraperProviderAshby, BoardSlug: "rich-ashby", CompanyName: "RichAshby",
+	})
+	if err != nil || len(ashItems) != 1 {
+		t.Fatalf("expected 1 ashby item, got len=%d err=%v", len(ashItems), err)
+	}
+	if len(ashItems[0].Requirements) == 0 || ashItems[0].SalaryMin == nil || *ashItems[0].SalaryMin != 80000 {
+		t.Fatalf("expected ashby HTML requirements and compensation decoded, got req=%+v min=%v", ashItems[0].Requirements, ashItems[0].SalaryMin)
+	}
+}
