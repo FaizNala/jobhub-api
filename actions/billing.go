@@ -18,6 +18,7 @@ type ResolvedEntitlements struct {
 	MaxBaseCVs        int      `json:"max_base_cvs"`
 	AllowedTemplates  []string `json:"allowed_templates"`
 	MultiCVMatching   bool     `json:"multi_cv_matching"`
+	DailyDeckLimit    int      `json:"daily_deck_limit"`
 	MaxContextTokens  int      `json:"max_context_tokens"`
 }
 
@@ -28,6 +29,7 @@ func defaultFreeEntitlements() ResolvedEntitlements {
 		MaxBaseCVs:        1,
 		AllowedTemplates:  []string{models.TemplateClassicATS},
 		MultiCVMatching:   false,
+		DailyDeckLimit:    10,
 		MaxContextTokens:  16000,
 	}
 }
@@ -62,12 +64,21 @@ func normalizeEntitlements(plan *models.Plan) ResolvedEntitlements {
 			maxCtx = 16000
 		}
 	}
+	dailyDeck := ent.DailyDeckLimit
+	if dailyDeck <= 0 {
+		if isPro {
+			dailyDeck = 50
+		} else {
+			dailyDeck = 10
+		}
+	}
 	return ResolvedEntitlements{
 		EffectivePlanSlug: cmp.Or(plan.Slug, models.PlanSlugFree),
 		IsPro:             isPro,
 		MaxBaseCVs:        maxBase,
 		AllowedTemplates:  templates,
 		MultiCVMatching:   ent.MultiCVMatching || isPro,
+		DailyDeckLimit:    dailyDeck,
 		MaxContextTokens:  maxCtx,
 	}
 }
@@ -119,7 +130,11 @@ func LoadBillingSnapshot(ctx context.Context, userID int64) (*SubscriptionView, 
 		maxCtx := ent.MaxContextTokens
 		if sub.Plan.Slug != models.PlanSlugFree && (sub.Status != models.SubscriptionStatusActive || !sub.CurrentPeriodEnd.After(now)) {
 			status = models.SubscriptionStatusExpired
-			ent = defaultFreeEntitlements()
+			if freePlan, freeErr := model.Query[models.Plan]().WhereEq("slug", models.PlanSlugFree).First(ctx); freeErr == nil {
+				ent = normalizeEntitlements(&freePlan)
+			} else {
+				ent = defaultFreeEntitlements()
+			}
 			effectivePlanSlug = ent.EffectivePlanSlug
 			maxCtx = ent.MaxContextTokens
 		}

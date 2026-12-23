@@ -10,7 +10,7 @@ import (
 )
 
 func TestEstimateAndCalculateActualCostMicroUSD(t *testing.T) {
-	pricing := models.AIModelPricing{
+	pricing := models.AIModelConfig{
 		ModelID:                  "openai/gpt-4o-mini",
 		InputMicroUSDPer1M:       150_000,
 		CachedInputMicroUSDPer1M: 75_000,

@@ -318,7 +318,7 @@ func messagesNeedOpenRouterFileParser(messages []map[string]any) bool {
 
 func buildHunterToolPayload(
 	baseURL string,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	messages []map[string]any,
 	hasAttachment bool,
 	toolChoice string,
@@ -372,7 +372,7 @@ func buildHunterToolPayload(
 
 func buildHunterPlanPayload(
 	baseURL string,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	prompt string,
 	profile *models.CandidateProfile,
 	attachment *HunterAttachment,
@@ -386,7 +386,7 @@ func buildHunterPlanPayload(
 func RunHunterStreamTurn(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	messages []map[string]any,
 	hasAttachment bool,
 	toolChoice string,
@@ -655,7 +655,7 @@ func turnResultFromChatResponse(decoded openAIToolChatResponse, fallbackModel st
 func RunHunterPlanTurn(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	messages []map[string]any,
 	hasAttachment bool,
 ) (*HunterTurnResult, error) {
@@ -693,7 +693,7 @@ func RunHunterPlanTurn(
 func PlanHunterAction(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	prompt string,
 	profile *models.CandidateProfile,
 	attachment *HunterAttachment,

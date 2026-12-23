@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -21,7 +22,119 @@ type SyncSummary struct {
 	FailedBoards      []string `json:"failed_boards"`
 }
 
-// UpsertNormalizedVacancies normalizes, cross-source deduplicates, and atomically upserts vacancies.
+func vacancyModelToNormalized(row models.Vacancy) scraper.NormalizedVacancy {
+	extID := ""
+	if row.ExternalID != nil {
+		extID = *row.ExternalID
+	}
+	return scraper.NormalizedVacancy{
+		Title:          row.Title,
+		Company:        row.Company,
+		CompanyInitial: row.CompanyInitial,
+		Location:       row.Location,
+		WorkplaceType:  row.WorkplaceType,
+		EmploymentType: row.EmploymentType,
+		Salary:         row.Salary,
+		Category:       row.Category,
+		Tags:           row.Tags.V,
+		Description:    row.Description,
+		Requirements:   row.Requirements.V,
+		PostedAt:       row.PostedAt,
+		SourceProvider: row.SourceProvider,
+		ExternalID:     extID,
+		RawURL:         row.RawURL,
+		CountryCode:    row.CountryCode,
+		SalaryMin:      row.SalaryMin,
+		SalaryMax:      row.SalaryMax,
+		SalaryCurrency: row.SalaryCurrency,
+		SalaryPeriod:   row.SalaryPeriod,
+		ApplyEmail:     row.ApplyEmail,
+	}
+}
+
+func descRuneLen(ptr *string) int {
+	if ptr == nil {
+		return 0
+	}
+	return utf8.RuneCountInString(strings.TrimSpace(*ptr))
+}
+
+func hasNumericSalary(v scraper.NormalizedVacancy) bool {
+	return v.SalaryMin != nil || v.SalaryMax != nil
+}
+
+// mergeNormalizedVacancy keeps the richer value for each field so short re-scrapes or skeleton rows never clobber hydrated data.
+func mergeNormalizedVacancy(existing, incoming scraper.NormalizedVacancy) scraper.NormalizedVacancy {
+	merged := incoming
+	merged.SourceProvider = existing.SourceProvider
+	merged.ExternalID = existing.ExternalID
+	merged.DedupeHash = incoming.DedupeHash
+	if merged.DedupeHash == "" {
+		merged.DedupeHash = existing.DedupeHash
+	}
+
+	if descRuneLen(existing.Description) >= descRuneLen(incoming.Description) && descRuneLen(existing.Description) > 0 {
+		merged.Description = existing.Description
+	}
+	if len(existing.Requirements) > 0 && (len(incoming.Requirements) == 0 || len(existing.Requirements) >= len(incoming.Requirements)) {
+		merged.Requirements = existing.Requirements
+	}
+
+	combinedTags := make([]string, 0, len(existing.Tags)+len(incoming.Tags))
+	combinedTags = append(combinedTags, existing.Tags...)
+	combinedTags = append(combinedTags, incoming.Tags...)
+	merged.Tags = scraper.DedupeStrings(combinedTags, 5)
+
+	if hasNumericSalary(existing) && !hasNumericSalary(incoming) {
+		merged.Salary = existing.Salary
+		merged.SalaryMin = existing.SalaryMin
+		merged.SalaryMax = existing.SalaryMax
+		merged.SalaryCurrency = existing.SalaryCurrency
+		merged.SalaryPeriod = existing.SalaryPeriod
+	}
+
+	if existing.Category != "" && existing.Category != "general" && (incoming.Category == "" || incoming.Category == "general") {
+		merged.Category = existing.Category
+	}
+	if existing.WorkplaceType != "" && existing.WorkplaceType != models.WorkplaceOnSite && (incoming.WorkplaceType == "" || incoming.WorkplaceType == models.WorkplaceOnSite) {
+		merged.WorkplaceType = existing.WorkplaceType
+	}
+	if existing.EmploymentType != "" && existing.EmploymentType != models.EmploymentFullTime && (incoming.EmploymentType == "" || incoming.EmploymentType == models.EmploymentFullTime) {
+		merged.EmploymentType = existing.EmploymentType
+	}
+	if merged.ApplyEmail == nil && existing.ApplyEmail != nil {
+		merged.ApplyEmail = existing.ApplyEmail
+	}
+	if (merged.RawURL == nil || strings.TrimSpace(*merged.RawURL) == "") && existing.RawURL != nil {
+		merged.RawURL = existing.RawURL
+	}
+	if merged.CountryCode == nil && existing.CountryCode != nil {
+		merged.CountryCode = existing.CountryCode
+	}
+	if (merged.PostedAt == nil || strings.TrimSpace(*merged.PostedAt) == "") && existing.PostedAt != nil {
+		merged.PostedAt = existing.PostedAt
+	}
+	if merged.Location == "" || merged.Location == "Worldwide" {
+		if existing.Location != "" && existing.Location != "Worldwide" {
+			merged.Location = existing.Location
+		}
+	}
+
+	return merged
+}
+
+func vacancyImproved(before, after scraper.NormalizedVacancy) bool {
+	return descRuneLen(after.Description) > descRuneLen(before.Description) ||
+		len(after.Requirements) > len(before.Requirements) ||
+		(!hasNumericSalary(before) && hasNumericSalary(after)) ||
+		(before.ApplyEmail == nil && after.ApplyEmail != nil) ||
+		((before.Category == "" || before.Category == "general") && after.Category != "" && after.Category != "general") ||
+		((before.WorkplaceType == "" || before.WorkplaceType == models.WorkplaceOnSite) && after.WorkplaceType != "" && after.WorkplaceType != models.WorkplaceOnSite) ||
+		((before.EmploymentType == "" || before.EmploymentType == models.EmploymentFullTime) && after.EmploymentType != "" && after.EmploymentType != models.EmploymentFullTime) ||
+		len(after.Tags) > len(before.Tags)
+}
+
+// UpsertNormalizedVacancies normalizes, cross-source deduplicates, and atomically upserts vacancies without losing richer fields.
 func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedVacancy) (int, error) {
 	if len(inputs) == 0 {
 		return 0, nil
@@ -31,9 +144,11 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 	staleCutoff := now.AddDate(0, 0, -30)
 	deduped := make([]scraper.NormalizedVacancy, 0, len(inputs))
 	indexByProviderKey := make(map[string]int, len(inputs))
-	seenDedupeHash := make(map[string]struct{}, len(inputs))
+	indexByDedupeHash := make(map[string]int, len(inputs))
 	candidateHashes := make([]string, 0, len(inputs))
 	candidateExtIDs := make([]string, 0, len(inputs))
+	providerSeen := make(map[string]struct{}, 8)
+	candidateProviders := make([]string, 0, 8)
 
 	for _, raw := range inputs {
 		norm, ok := scraper.NormalizeVacancy(raw)
@@ -47,28 +162,34 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 
 		providerKey := norm.SourceProvider + "|" + norm.ExternalID
 		if idx, exists := indexByProviderKey[providerKey]; exists {
-			deduped[idx] = norm
+			deduped[idx] = mergeNormalizedVacancy(deduped[idx], norm)
 			continue
 		}
-		if _, dupHash := seenDedupeHash[norm.DedupeHash]; dupHash {
+		if idx, dupHash := indexByDedupeHash[norm.DedupeHash]; dupHash {
+			deduped[idx] = mergeNormalizedVacancy(deduped[idx], norm)
 			continue
 		}
 
-		seenDedupeHash[norm.DedupeHash] = struct{}{}
+		indexByDedupeHash[norm.DedupeHash] = len(deduped)
 		indexByProviderKey[providerKey] = len(deduped)
 		deduped = append(deduped, norm)
 		candidateHashes = append(candidateHashes, norm.DedupeHash)
 		candidateExtIDs = append(candidateExtIDs, norm.ExternalID)
+		if _, seen := providerSeen[norm.SourceProvider]; !seen {
+			providerSeen[norm.SourceProvider] = struct{}{}
+			candidateProviders = append(candidateProviders, norm.SourceProvider)
+		}
 	}
 
 	if len(deduped) == 0 {
 		return 0, nil
 	}
 
-	// Preserve existing hydrated descriptions when list-only scrapes re-upsert the same posting.
+	// Scope lookup by both provider and external_id so collisions across portals cannot cross-contaminate fields.
 	existingByProviderKey := make(map[string]models.Vacancy)
-	if len(candidateExtIDs) > 0 {
+	if len(candidateExtIDs) > 0 && len(candidateProviders) > 0 {
 		existingOwnRows, err := model.Query[models.Vacancy]().
+			WhereIn("source_provider", candidateProviders).
 			WhereIn("external_id", candidateExtIDs).
 			Get(ctx)
 		if err != nil {
@@ -100,28 +221,48 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 
 	rowsToUpsert := make([]db.Values, 0, len(deduped))
 	crossMatchedIDs := make([]int64, 0)
+	crossEnrichedCount := 0
 
 	for _, norm := range deduped {
 		if existing, matched := existingByHash[norm.DedupeHash]; matched {
 			sameExternal := existing.ExternalID != nil && *existing.ExternalID == norm.ExternalID
 			if existing.SourceProvider != norm.SourceProvider || !sameExternal {
+				existingNorm := vacancyModelToNormalized(existing)
+				merged := mergeNormalizedVacancy(existingNorm, norm)
+				if vacancyImproved(existingNorm, merged) {
+					updateVals := db.Values{
+						"description":     merged.Description,
+						"requirements":    db.NewJSON(merged.Requirements),
+						"tags":            db.NewJSON(merged.Tags),
+						"category":        merged.Category,
+						"workplace_type":  merged.WorkplaceType,
+						"employment_type": merged.EmploymentType,
+						"salary":          merged.Salary,
+						"salary_min":      merged.SalaryMin,
+						"salary_max":      merged.SalaryMax,
+						"salary_currency": merged.SalaryCurrency,
+						"salary_period":   merged.SalaryPeriod,
+						"apply_email":     merged.ApplyEmail,
+						"last_seen_at":    now,
+						"updated_at":      now,
+					}
+					if descRuneLen(merged.Description) > descRuneLen(existingNorm.Description) {
+						updateVals["hydration_attempts"] = 0
+						updateVals["hydration_next_at"] = nil
+					}
+					if _, err := db.Table("vacancies").WhereEq("id", existing.ID).Update(ctx, updateVals); err != nil {
+						return 0, fmt.Errorf("enrich cross-source vacancy %d: %w", existing.ID, err)
+					}
+					crossEnrichedCount++
+					continue
+				}
 				crossMatchedIDs = append(crossMatchedIDs, existing.ID)
 				continue
 			}
 		}
 
 		if existingOwn, hasOwn := existingByProviderKey[norm.SourceProvider+"|"+norm.ExternalID]; hasOwn {
-			incomingEmpty := norm.Description == nil || strings.TrimSpace(*norm.Description) == ""
-			if incomingEmpty && existingOwn.Description != nil && strings.TrimSpace(*existingOwn.Description) != "" {
-				norm.Description = existingOwn.Description
-				if len(norm.Requirements) == 0 && len(existingOwn.Requirements.V) > 0 {
-					norm.Requirements = existingOwn.Requirements.V
-				}
-				if norm.ApplyEmail == nil && existingOwn.ApplyEmail != nil {
-					norm.ApplyEmail = existingOwn.ApplyEmail
-				}
-				norm.Tags = scraper.ExtractSkillTags(norm.Tags, norm.Title, *norm.Description)
-			}
+			norm = mergeNormalizedVacancy(vacancyModelToNormalized(existingOwn), norm)
 		}
 
 		rowsToUpsert = append(rowsToUpsert, db.Values{
@@ -207,7 +348,7 @@ func UpsertNormalizedVacancies(ctx context.Context, inputs []scraper.NormalizedV
 		}
 	}
 
-	return len(rowsToUpsert) + len(crossMatchedIDs), nil
+	return len(rowsToUpsert) + len(crossMatchedIDs) + crossEnrichedCount, nil
 }
 
 func SyncActiveVacancySources(ctx context.Context) (*SyncSummary, error) {

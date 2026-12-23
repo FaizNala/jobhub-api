@@ -58,4 +58,24 @@ func TestMultiCurrencySalaryParsingAndConversion(t *testing.T) {
 	if usdMonthly <= idrMonthly || idrMonthly != 1000 {
 		t.Fatalf("unexpected cross-currency comparison: usd=%d idr=%d", usdMonthly, idrMonthly)
 	}
+
+	shorthandIDR := ParseSalary("Rp 8 - 12 juta/bulan", "")
+	if shorthandIDR.Min == nil || *shorthandIDR.Min != 8_000_000 || shorthandIDR.Max == nil || *shorthandIDR.Max != 12_000_000 {
+		t.Fatalf("expected shorthand IDR range 8-12jt, got %+v", shorthandIDR)
+	}
+
+	shorthandUSD := ParseSalary("$120 - 150k/yr", "")
+	if shorthandUSD.Min == nil || *shorthandUSD.Min != 120_000 || shorthandUSD.Max == nil || *shorthandUSD.Max != 150_000 {
+		t.Fatalf("expected shorthand USD range 120-150k, got %+v", shorthandUSD)
+	}
+
+	allowanceSkip := ParseSalary("", "Uang makan Rp 50.000/hari\nTHP Rp 6.500.000 - Rp 8.000.000/bulan")
+	if allowanceSkip.Min == nil || *allowanceSkip.Min != 6_500_000 || allowanceSkip.Max == nil || *allowanceSkip.Max != 8_000_000 {
+		t.Fatalf("expected THP salary skipping tiny meal allowance, got %+v", allowanceSkip)
+	}
+
+	umr := ParseSalary("UMR", "")
+	if umr.Display != "Competitive" || umr.Min != nil {
+		t.Fatalf("expected UMR to fall back to Competitive, got %+v", umr)
+	}
 }

@@ -85,6 +85,24 @@ func TestBilingualCategoriesAndLocationDisplay(t *testing.T) {
 	if got := InferCategory("", "Receptionist Front Office", ""); got != "general" {
 		t.Fatalf("expected safe general fallback, got %q", got)
 	}
+	if got := InferCategory("tech", "Satpam", "IT Security Management"); got != "general" {
+		t.Fatalf("expected Satpam to stay general despite IT tag, got %q", got)
+	}
+	if got := InferCategory("tech", "Maintenance Bangunan (Daily Worker - BALI)", "Maintenance Engineer"); got != "general" {
+		t.Fatalf("expected Maintenance Bangunan to stay general despite tag, got %q", got)
+	}
+	if got := InferCategory("tech", "COLLECTOR (Domisili Bali)", "Data Collection"); got != "finance" {
+		t.Fatalf("expected Collector to map to finance despite Data Collection tag, got %q", got)
+	}
+	if got := InferCategory("tech", "Health, Safety, and Environment (HSE) Engineer", "Risk Management"); got != "operations" {
+		t.Fatalf("expected HSE Engineer to map to operations, got %q", got)
+	}
+	if got := InferCategory("tech", "Senior Go Backend Engineer", "Platform"); got != "tech" {
+		t.Fatalf("expected Go Backend Engineer to remain tech, got %q", got)
+	}
+	if got := InferCategory("", "Spesialis E-commerce", "IT & Telecommunication"); got != "marketing" {
+		t.Fatalf("expected E-commerce specialist to map to marketing, got %q", got)
+	}
 	if got := InferWorkplaceType("WFO", "Surabaya", "Admin"); got != models.WorkplaceOnSite {
 		t.Fatalf("expected WFO -> On-Site, got %q", got)
 	}
@@ -111,5 +129,73 @@ func TestVerifyScraperWebhookSignatureAndReplayWindow(t *testing.T) {
 	}
 	if VerifyWebhook(secret, "1699990000", SignWebhook(secret, "1699990000", body), body, now) {
 		t.Fatal("expected expired timestamp (>5m) rejected")
+	}
+}
+
+func TestStripHTMLPreservesLongDescriptionsAndExtractsTailSignals(t *testing.T) {
+	padding := ""
+	for range 120 {
+		padding += "We build reliable distributed payment platforms serving millions of users. "
+	}
+	rawHTML := "<p>" + padding + "</p>" +
+		"<h3>Requirements</h3><ul><li>Minimal 4 tahun pengalaman Go dan PostgreSQL di skala produksi</li></ul>" +
+		"<p>Apply directly at talent@longtail.id</p>"
+
+	norm, ok := NormalizeVacancy(NormalizedVacancy{
+		Title:          "Senior Backend Engineer",
+		Company:        "LongTail Pay",
+		Location:       "Jakarta, Indonesia",
+		Description:    &rawHTML,
+		SourceProvider: "workable",
+		ExternalID:     "lt-4000",
+	})
+	if !ok {
+		t.Fatal("expected valid normalized vacancy")
+	}
+	if norm.Description == nil || len([]rune(*norm.Description)) <= 3500 {
+		t.Fatalf("expected description preserved past 3500 runes, got len=%d", len([]rune(derefStr(norm.Description))))
+	}
+	if len(norm.Requirements) == 0 {
+		t.Fatalf("expected tail requirements extracted past 3500 runes, got empty")
+	}
+	if norm.ApplyEmail == nil || *norm.ApplyEmail != "talent@longtail.id" {
+		t.Fatalf("expected tail apply_email extracted, got %v", norm.ApplyEmail)
+	}
+}
+
+func TestIndonesianPostedDatesAndExpandedExtraction(t *testing.T) {
+	ref := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	str := func(s string) *string { return &s }
+
+	if got := ParsePostedAtTS(str("Baru saja"), ref); got == nil || !got.Equal(ref) {
+		t.Fatalf("expected baru saja -> ref, got %v", got)
+	}
+	if got := ParsePostedAtTS(str("Kemarin"), ref); got == nil || got.Format("2006-01-02") != "2026-12-22" {
+		t.Fatalf("expected kemarin -> 2026-12-22, got %v", got)
+	}
+	if got := ParsePostedAtTS(str("Diposting 3 hari yang lalu"), ref); got == nil || got.Format("2006-01-02") != "2026-12-20" {
+		t.Fatalf("expected 3 hari yang lalu -> 2026-12-20, got %v", got)
+	}
+	if got := ParsePostedAtTS(str("15 Desember 2026"), ref); got == nil || got.Format("2006-01-02") != "2026-12-15" {
+		t.Fatalf("expected 15 Desember 2026 parsed, got %v", got)
+	}
+	if got := ParsePostedAtTS(str("Dec 10, 2026"), ref); got == nil || got.Format("2006-01-02") != "2026-12-10" {
+		t.Fatalf("expected Dec 10, 2026 parsed, got %v", got)
+	}
+
+	raw := "Syarat & Kualifikasi\n1. Minimal pengalaman Laravel dan Vue selama 2 tahun\n2. Memahami REST API dan Redis untuk caching\nFasilitas\n- Makan siang gratis setiap hari\nLogo: banner@2x.png\nKontak: hire@indo.co.id"
+	reqs := ExtractRequirements(raw)
+	if len(reqs) != 2 {
+		t.Fatalf("expected 2 numbered requirements before Fasilitas section, got %+v", reqs)
+	}
+	email := ExtractApplyEmail(raw)
+	if email == nil || *email != "hire@indo.co.id" {
+		t.Fatalf("expected hire@indo.co.id ignoring .png pseudo-email, got %v", email)
+	}
+	tags := ExtractSkillTags(nil, "Frontend Engineer", "Strong JavaScript and TypeScript skills")
+	for _, tag := range tags {
+		if tag == "Java" {
+			t.Fatalf("did not expect Java tag matched from JavaScript: %+v", tags)
+		}
 	}
 }

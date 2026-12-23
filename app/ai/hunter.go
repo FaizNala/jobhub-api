@@ -193,7 +193,7 @@ func ShapeHunterMessagesWithActions(
 func ParseHunterIntent(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	prompt string,
 	profile *models.CandidateProfile,
 ) (*HunterIntentResult, error) {
@@ -252,7 +252,7 @@ func ParseHunterIntent(
 func StreamHunterSynthesis(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	messages []map[string]string,
 	promptChars int,
 	vacancies []models.Vacancy,

@@ -35,6 +35,30 @@ type TargetSyncSummary struct {
 
 // RecordScrapeDemand registers or increments user/Hunter demand for an underserved role + location combination.
 func RecordScrapeDemand(ctx context.Context, input ScrapeDemandInput) error {
+	rawQueries := expandRoleQueries(input.Query)
+	if len(rawQueries) == 0 {
+		cat := strings.ToLower(strings.TrimSpace(input.Category))
+		if cat == "" {
+			return nil
+		}
+		rawQueries = []string{cat}
+	}
+
+	var firstErr error
+	for _, q := range rawQueries {
+		item := input
+		item.Query = q
+		if item.Category == "" {
+			item.Category = scraper.InferCategory("", q, "")
+		}
+		if err := recordSingleScrapeDemand(ctx, item); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func recordSingleScrapeDemand(ctx context.Context, input ScrapeDemandInput) error {
 	query := strings.ToLower(strings.Join(strings.Fields(input.Query), " "))
 	category := strings.ToLower(strings.TrimSpace(input.Category))
 	if query == "" && category == "" {
@@ -197,29 +221,74 @@ func SyncActiveCVScrapeDemand(ctx context.Context) (int, error) {
 			workplace = doc.WorkplaceTypesOverride.V[0]
 		}
 
-		query := strings.ToLower(strings.Join(strings.Fields(doc.TargetRole), " "))
+		roleQueries := expandRoleQueries(doc.TargetRole)
+		// Fall back to specific preferences.target_roles when a primary CV only holds an umbrella label like "Software & Technology".
+		if len(roleQueries) == 0 && doc.IsPrimary && prof != nil && prof.Preferences != nil {
+			for _, pr := range prof.Preferences.V.TargetRoles {
+				roleQueries = append(roleQueries, expandRoleQueries(pr)...)
+				if len(roleQueries) >= 4 {
+					roleQueries = roleQueries[:4]
+					break
+				}
+			}
+		}
+		if len(roleQueries) == 0 {
+			continue
+		}
+
 		cc := scraper.InferCountryCode(loc)
 		ccStr := ""
 		if cc != nil {
 			ccStr = *cc
 		}
-		dedupeKey := query + "|" + ccStr + "|" + workplace
-		if _, dup := seen[dedupeKey]; dup {
-			continue
-		}
-		seen[dedupeKey] = struct{}{}
+		for _, query := range roleQueries {
+			dedupeKey := query + "|" + ccStr + "|" + workplace
+			if _, dup := seen[dedupeKey]; dup {
+				continue
+			}
+			seen[dedupeKey] = struct{}{}
 
-		if err := RecordScrapeDemand(ctx, ScrapeDemandInput{
-			Query:         doc.TargetRole,
-			Location:      loc,
-			CountryCode:   cc,
-			WorkplaceType: workplace,
-			Category:      scraper.InferCategory("", doc.TargetRole, ""),
-		}); err == nil {
-			registered++
+			if err := RecordScrapeDemand(ctx, ScrapeDemandInput{
+				Query:         query,
+				Location:      loc,
+				CountryCode:   cc,
+				WorkplaceType: workplace,
+				Category:      scraper.InferCategory("", query, ""),
+			}); err == nil {
+				registered++
+			}
 		}
 	}
 	return registered, nil
+}
+
+var umbrellaTargetQueries = map[string]struct{}{
+	"software & technology": {}, "software and technology": {},
+	"it & software": {}, "it and software": {},
+	"technology": {}, "tech": {}, "general": {}, "all": {}, "jobs": {}, "other": {},
+}
+
+func expandRoleQueries(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == '|' || r == '\n'
+	})
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		q := strings.ToLower(strings.Join(strings.Fields(part), " "))
+		if len(q) < 2 {
+			continue
+		}
+		if _, isUmbrella := umbrellaTargetQueries[q]; isUmbrella {
+			continue
+		}
+		if _, dup := seen[q]; dup {
+			continue
+		}
+		seen[q] = struct{}{}
+		out = append(out, q)
+	}
+	return out
 }
 
 // SyncDueScrapeTargets pauses idle non-baseline targets, executes due targets respecting daily search caps, and upserts vacancies.

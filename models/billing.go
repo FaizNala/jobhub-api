@@ -42,6 +42,7 @@ type PlanEntitlements struct {
 	MaxBaseCVs       int      `json:"max_base_cvs"`
 	AllowedTemplates []string `json:"allowed_templates"`
 	MultiCVMatching  bool     `json:"multi_cv_matching"`
+	DailyDeckLimit   int      `json:"daily_deck_limit"`
 }
 
 type Plan struct {

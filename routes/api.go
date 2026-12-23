@@ -63,6 +63,8 @@ func API(route *routing.Router, cfg *config.Config) {
 	})
 
 	protected.Get("/vacancies/daily-deck", vacancies.DailyDeck).Name("vacancies.daily-deck")
+	protected.Post("/vacancies/daily-deck/actions", vacancies.StoreDeckAction).Name("vacancies.daily-deck.actions.store")
+	protected.Delete("/vacancies/daily-deck/actions/{vacancy}", vacancies.DestroyDeckAction).Name("vacancies.daily-deck.actions.destroy")
 	protected.Post("/vacancies", vacancies.Store).Name("vacancies.store")
 	protected.Put("/vacancies/{vacancy}", vacancies.Update).Name("vacancies.update")
 	protected.Patch("/vacancies/{vacancy}", vacancies.Update)

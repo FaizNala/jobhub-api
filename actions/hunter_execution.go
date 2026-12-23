@@ -51,7 +51,7 @@ type PreparedHunterExecution struct {
 	SessionFocusToStore *models.HunterSessionFocus
 	MessageFocusMeta    *models.HunterSessionFocus
 	History             []models.HunterMessage
-	Pricing             models.AIModelPricing
+	Pricing             models.AIModelConfig
 	Hold                *models.CreditHold
 	PlanContextMax      int
 	ReplayOutcome       *HunterExecutionOutcome

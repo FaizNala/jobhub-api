@@ -249,7 +249,7 @@ func ShapeTailorPrompt(
 func CompleteTailorJSON(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	systemPrompt, userPrompt string,
 ) (*TailorCompletionResult, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {

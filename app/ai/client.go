@@ -94,15 +94,9 @@ func IsOpenRouterURL(baseURL string) bool {
 	return strings.Contains(strings.ToLower(baseURL), "openrouter.ai")
 }
 
-func attachOpenRouterOptions(payload map[string]any, baseURL string, pricing models.AIModelPricing, requireParams bool) {
+func attachOpenRouterOptions(payload map[string]any, baseURL string, pricing models.AIModelConfig, requireParams bool) {
 	if !IsOpenRouterURL(baseURL) {
 		return
-	}
-	if len(pricing.FallbackModels.V) > 0 {
-		chain := make([]string, 0, 1+len(pricing.FallbackModels.V))
-		chain = append(chain, pricing.ModelID)
-		chain = append(chain, pricing.FallbackModels.V...)
-		payload["models"] = chain
 	}
 	if requireParams && pricing.SupportsJSONSchema {
 		payload["provider"] = map[string]any{"require_parameters": true}
@@ -112,7 +106,7 @@ func attachOpenRouterOptions(payload map[string]any, baseURL string, pricing mod
 func CompleteAuditJSON(
 	ctx context.Context,
 	cfg services.AIConfig,
-	pricing models.AIModelPricing,
+	pricing models.AIModelConfig,
 	systemPrompt, userPrompt string,
 ) (*CompletionResult, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {

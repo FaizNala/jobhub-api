@@ -271,8 +271,8 @@ func fetchSmartRecruiters(ctx context.Context, timeout time.Duration, source mod
 	return out, nil
 }
 
-// FetchWorkableDetail retrieves full job description, requirements, and benefits from Workable's v2 posting endpoint.
-func FetchWorkableDetail(ctx context.Context, timeout time.Duration, slug, shortcode string) (string, error) {
+// FetchWorkableDetail retrieves full job description, structured requirements, and benefits from Workable's v2 posting endpoint.
+func FetchWorkableDetail(ctx context.Context, timeout time.Duration, slug, shortcode string) (string, []string, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
@@ -283,10 +283,10 @@ func FetchWorkableDetail(ctx context.Context, timeout time.Duration, slug, short
 	)
 	res, err := httpclient.Timeout(timeout).AcceptJSON().Get(ctx, endpoint)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if res.Status >= http.StatusBadRequest {
-		return "", fmt.Errorf("workable detail HTTP %d", res.Status)
+		return "", nil, fmt.Errorf("workable detail HTTP %d", res.Status)
 	}
 
 	decoded, err := res.JSON[struct {
@@ -295,24 +295,26 @@ func FetchWorkableDetail(ctx context.Context, timeout time.Duration, slug, short
 		Benefits     string `json:"benefits"`
 	}]()
 	if err != nil {
-		return "", fmt.Errorf("decode workable detail: %w", err)
+		return "", nil, fmt.Errorf("decode workable detail: %w", err)
 	}
 
 	var parts []string
+	var reqs []string
 	if d := strings.TrimSpace(decoded.Description); d != "" {
 		parts = append(parts, d)
 	}
 	if req := strings.TrimSpace(decoded.Requirements); req != "" {
 		parts = append(parts, "<h3>Requirements</h3>\n"+req)
+		reqs = ExtractRequirements("<h3>Requirements</h3>\n" + req)
 	}
 	if ben := strings.TrimSpace(decoded.Benefits); ben != "" {
 		parts = append(parts, "<h3>Benefits</h3>\n"+ben)
 	}
-	return strings.Join(parts, "\n\n"), nil
+	return strings.Join(parts, "\n\n"), reqs, nil
 }
 
-// FetchSmartRecruitersDetail retrieves full job ad sections from SmartRecruiters' public posting detail endpoint.
-func FetchSmartRecruitersDetail(ctx context.Context, timeout time.Duration, boardSlug, postingID string) (string, error) {
+// FetchSmartRecruitersDetail retrieves full job ad sections and structured qualifications from SmartRecruiters' public posting detail endpoint.
+func FetchSmartRecruitersDetail(ctx context.Context, timeout time.Duration, boardSlug, postingID string) (string, []string, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
@@ -324,10 +326,10 @@ func FetchSmartRecruitersDetail(ctx context.Context, timeout time.Duration, boar
 	)
 	res, err := httpclient.Timeout(timeout).AcceptJSON().Get(ctx, endpoint)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if res.Status >= http.StatusBadRequest {
-		return "", fmt.Errorf("smartrecruiters detail HTTP %d", res.Status)
+		return "", nil, fmt.Errorf("smartrecruiters detail HTTP %d", res.Status)
 	}
 
 	decoded, err := res.JSON[struct {
@@ -346,19 +348,21 @@ func FetchSmartRecruitersDetail(ctx context.Context, timeout time.Duration, boar
 		} `json:"jobAd"`
 	}]()
 	if err != nil {
-		return "", fmt.Errorf("decode smartrecruiters detail: %w", err)
+		return "", nil, fmt.Errorf("decode smartrecruiters detail: %w", err)
 	}
 
 	var parts []string
+	var reqs []string
 	sec := decoded.JobAd.Sections
 	if d := strings.TrimSpace(sec.JobDescription.Text); d != "" {
 		parts = append(parts, d)
 	}
 	if q := strings.TrimSpace(sec.Qualifications.Text); q != "" {
 		parts = append(parts, "<h3>Qualifications</h3>\n"+q)
+		reqs = ExtractRequirements("<h3>Qualifications</h3>\n" + q)
 	}
 	if extra := strings.TrimSpace(sec.AdditionalInformation.Text); extra != "" {
 		parts = append(parts, extra)
 	}
-	return strings.Join(parts, "\n\n"), nil
+	return strings.Join(parts, "\n\n"), reqs, nil
 }
