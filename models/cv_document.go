@@ -40,38 +40,55 @@ type CVContactOverride struct {
 	ShowPortfolio *bool   `json:"show_portfolio,omitempty"`
 }
 
+type TailorReportSnapshot struct {
+	Verified                 bool     `json:"verified"`
+	UnverifiedClaims         []string `json:"unverified_claims,omitempty"`
+	DroppedUnknownIDs        []string `json:"dropped_unknown_ids,omitempty"`
+	SuggestedSkillsToConfirm []string `json:"suggested_skills_to_confirm,omitempty"`
+	Rationale                string   `json:"rationale,omitempty"`
+	ATSBeforeScore           int      `json:"ats_before_score"`
+	ATSAfterScore            int      `json:"ats_after_score"`
+	ModelUsed                string   `json:"model_used,omitempty"`
+	VacancyID                int64    `json:"vacancy_id,omitempty"`
+	SourceCVID               int64    `json:"source_cv_id,omitempty"`
+}
+
 type CVDocument struct {
-	ID                     int64                        `json:"id"`
-	UserID                 int64                        `json:"user_id"`
-	Kind                   string                       `json:"kind" db:",default"`
-	Title                  string                       `json:"title" db:",default"`
-	TargetRole             string                       `json:"target_role" db:",default"`
-	Seniority              *string                      `json:"seniority,omitempty"`
-	SalaryMinOverride      *int64                       `json:"salary_min_override,omitempty"`
-	WorkplaceTypesOverride *db.JSON[[]string]           `json:"workplace_types_override,omitempty"`
-	IsPrimary              bool                         `json:"is_primary"`
-	IncludeInMatching      bool                         `json:"include_in_matching"`
-	TemplateID             string                       `json:"template_id" db:",default"`
-	ContactOverride        *db.JSON[CVContactOverride]  `json:"contact_override,omitempty"`
-	TargetVacancyID        *int64                       `json:"target_vacancy_id,omitempty"`
-	TargetVacancyTitle     *string                      `json:"target_vacancy_title,omitempty"`
-	TargetCompany          *string                      `json:"target_company,omitempty"`
-	SourceCVID             *int64                       `json:"source_cv_id,omitempty" db:"source_cv_id"`
-	Version                int                          `json:"version" db:",default"`
-	ArchivedAt             *time.Time                   `json:"archived_at,omitempty"`
-	Headline               string                       `json:"headline" db:",default"`
-	Summary                string                       `json:"summary" db:",default"`
-	Skills                 db.JSON[[]string]            `json:"skills"`
-	HardSkills             db.JSON[[]string]            `json:"hard_skills"`
-	SoftSkills             db.JSON[[]string]            `json:"soft_skills"`
-	Experiences            db.JSON[[]WorkExperience]    `json:"experiences"`
-	Projects               db.JSON[[]ProjectItem]       `json:"projects"`
-	Organizations          db.JSON[[]OrganizationItem]  `json:"organizations"`
-	Education              db.JSON[[]EducationItem]     `json:"education"`
-	Certifications         db.JSON[[]CertificationItem] `json:"certifications"`
-	IsReadOnly             bool                         `json:"is_read_only" db:"-"`
-	CreatedAt              time.Time                    `json:"created_at"`
-	UpdatedAt              time.Time                    `json:"updated_at"`
+	ID                     int64                          `json:"id"`
+	UserID                 int64                          `json:"user_id"`
+	Kind                   string                         `json:"kind" db:",default"`
+	Title                  string                         `json:"title" db:",default"`
+	TargetRole             string                         `json:"target_role" db:",default"`
+	Seniority              *string                        `json:"seniority,omitempty"`
+	SalaryMinOverride      *int64                         `json:"salary_min_override,omitempty"`
+	WorkplaceTypesOverride *db.JSON[[]string]             `json:"workplace_types_override,omitempty"`
+	IsPrimary              bool                           `json:"is_primary"`
+	IncludeInMatching      bool                           `json:"include_in_matching"`
+	TemplateID             string                         `json:"template_id" db:",default"`
+	ContactOverride        *db.JSON[CVContactOverride]    `json:"contact_override,omitempty"`
+	TargetVacancyID        *int64                         `json:"target_vacancy_id,omitempty"`
+	TargetVacancyTitle     *string                        `json:"target_vacancy_title,omitempty"`
+	TargetCompany          *string                        `json:"target_company,omitempty"`
+	SourceCVID             *int64                         `json:"source_cv_id,omitempty" db:"source_cv_id"`
+	SourceCVVersion        *int                           `json:"source_cv_version,omitempty" db:"source_cv_version"`
+	TailoredAt             *time.Time                     `json:"tailored_at,omitempty" db:"tailored_at"`
+	LastTailorReport       *db.JSON[TailorReportSnapshot] `json:"last_tailor_report,omitempty" db:"last_tailor_report"`
+	Version                int                            `json:"version" db:",default"`
+	ArchivedAt             *time.Time                     `json:"archived_at,omitempty"`
+	Headline               string                         `json:"headline" db:",default"`
+	Summary                string                         `json:"summary" db:",default"`
+	Skills                 db.JSON[[]string]              `json:"skills"`
+	HardSkills             db.JSON[[]string]              `json:"hard_skills"`
+	SoftSkills             db.JSON[[]string]              `json:"soft_skills"`
+	Experiences            db.JSON[[]WorkExperience]      `json:"experiences"`
+	Projects               db.JSON[[]ProjectItem]         `json:"projects"`
+	Organizations          db.JSON[[]OrganizationItem]    `json:"organizations"`
+	Education              db.JSON[[]EducationItem]       `json:"education"`
+	Certifications         db.JSON[[]CertificationItem]   `json:"certifications"`
+	IsReadOnly             bool                           `json:"is_read_only" db:"-"`
+	IsVacancyActive        *bool                          `json:"is_vacancy_active,omitempty" db:"-"`
+	CreatedAt              time.Time                      `json:"created_at"`
+	UpdatedAt              time.Time                      `json:"updated_at"`
 }
 
 func (CVDocument) TableName() string {

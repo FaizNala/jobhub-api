@@ -24,6 +24,7 @@ type PromptInput struct {
 	PipelineItemID int64       `json:"pipeline_item_id"`
 	VacancyID      int64       `json:"vacancy_id"`
 	CVDocumentID   int64       `json:"cv_document_id"`
+	AuditID        int64       `json:"audit_id"`
 	File           *web.Upload `json:"file"`
 }
 
@@ -80,6 +81,7 @@ func StorePrompt(r *web.Request) *web.Response {
 			PipelineItemID: form.PipelineItemID,
 			VacancyID:      form.VacancyID,
 			CVDocumentID:   form.CVDocumentID,
+			AuditID:        form.AuditID,
 		},
 	)
 	if err != nil {
@@ -143,6 +145,7 @@ func StreamPrompt(r *web.Request) *web.Response {
 			PipelineItemID: form.PipelineItemID,
 			VacancyID:      form.VacancyID,
 			CVDocumentID:   form.CVDocumentID,
+			AuditID:        form.AuditID,
 		},
 	)
 	if err != nil {
@@ -168,10 +171,14 @@ func StreamPrompt(r *web.Request) *web.Response {
 			},
 		})
 		if runErr != nil {
+			msg := "Couldn't finish hunting right now. No credits were used."
+			if actions.IsHunterPartialSettlement(runErr) {
+				msg = "Couldn't finish hunting right now. Only completed AI steps were billed."
+			}
 			_ = send(web.Event{
 				Name: "error",
 				Data: map[string]any{
-					"message": "Couldn't finish hunting right now. No credits were used.",
+					"message": msg,
 				},
 			})
 			return nil
@@ -239,8 +246,12 @@ func mapHunterExecError(err error) *web.Response {
 		}).WithStatus(http.StatusServiceUnavailable)
 	}
 	if errors.Is(err, ai.ErrUpstreamUnavailable) || errors.Is(err, ai.ErrInvalidStructuredOutput) {
+		msg := "Couldn't finish hunting right now. No credits were used."
+		if actions.IsHunterPartialSettlement(err) {
+			msg = "Couldn't finish hunting right now. Only completed AI steps were billed."
+		}
 		return web.JSON(map[string]any{
-			"message": "Couldn't finish hunting right now. No credits were used.",
+			"message": msg,
 		}).WithStatus(http.StatusBadGateway)
 	}
 	return web.Fail(err)

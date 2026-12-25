@@ -61,6 +61,39 @@ func hydrateProfileWithCVDocument(base *models.CandidateProfile, doc *models.CVD
 		return &out
 	}
 
+	if doc.ContactOverride != nil {
+		ov := doc.ContactOverride.V
+		var contact models.ContactInfo
+		if out.Contact != nil {
+			contact = out.Contact.V
+		}
+		if ov.Email != nil && strings.TrimSpace(*ov.Email) != "" {
+			contact.Email = strings.TrimSpace(*ov.Email)
+		}
+		if ov.Location != nil && strings.TrimSpace(*ov.Location) != "" {
+			contact.Location = strings.TrimSpace(*ov.Location)
+			out.Location = strings.TrimSpace(*ov.Location)
+		}
+		if ov.Phone != nil && strings.TrimSpace(*ov.Phone) != "" {
+			p := strings.TrimSpace(*ov.Phone)
+			contact.Phone = &p
+		}
+		if ov.Portfolio != nil && strings.TrimSpace(*ov.Portfolio) != "" {
+			p := strings.TrimSpace(*ov.Portfolio)
+			contact.Portfolio = &p
+		}
+		if ov.GitHub != nil && strings.TrimSpace(*ov.GitHub) != "" {
+			g := strings.TrimSpace(*ov.GitHub)
+			contact.GitHub = &g
+		}
+		if ov.LinkedIn != nil && strings.TrimSpace(*ov.LinkedIn) != "" {
+			l := strings.TrimSpace(*ov.LinkedIn)
+			contact.LinkedIn = &l
+		}
+		cJSON := db.NewJSON(contact)
+		out.Contact = &cJSON
+	}
+
 	out.Headline = doc.Headline
 	out.Summary = doc.Summary
 	out.Skills = db.NewJSON(nonNilSlice(doc.Skills.V))
@@ -112,7 +145,7 @@ func SaveCandidateProfile(ctx context.Context, user *models.User, apply func(*mo
 			}
 		}
 
-		primaryDoc, docErr := findPrimaryCVDocument(tx, user.ID)
+		primaryDoc, docErr := findPrimaryCVDocumentForUpdate(tx, user.ID)
 		if docErr != nil {
 			return docErr
 		}
@@ -242,7 +275,11 @@ func CalculateATSForDocument(ctx context.Context, user *models.User, vacancyID i
 		if err != nil {
 			return ats.MatchResult{}, err
 		}
-		candidate = cvDocumentToSnapshot(&doc, nil)
+		var profileFallback *models.CandidateProfile
+		if p, pErr := GetOrBuildCandidateProfile(ctx, user); pErr == nil {
+			profileFallback = p
+		}
+		candidate = cvDocumentToSnapshot(&doc, profileFallback, nil)
 	} else {
 		profile, err := GetOrBuildCandidateProfile(ctx, user)
 		if err != nil {
@@ -268,45 +305,153 @@ func CalculateATSForDocument(ctx context.Context, user *models.User, vacancyID i
 	return ats.ScoreMatch(candidate, vacancySnap), nil
 }
 
-func cvDocumentToSnapshot(doc *models.CVDocument, fallbackTargetRoles []string) ats.CandidateSnapshot {
+func cvDocumentToSnapshot(doc *models.CVDocument, profile *models.CandidateProfile, fallbackTargetRoles []string) ats.CandidateSnapshot {
+	headers := make([]string, 0, len(doc.Experiences.V)*2)
 	highlights := make([]string, 0)
 	for _, exp := range doc.Experiences.V {
+		if r := strings.TrimSpace(exp.Role); r != "" {
+			headers = append(headers, r)
+		}
+		if c := strings.TrimSpace(exp.Company); c != "" {
+			headers = append(headers, c)
+		}
 		highlights = append(highlights, exp.Highlights...)
 	}
+	projects := collectProjectTexts(doc.Projects.V)
+	orgs := collectOrganizationTexts(doc.Organizations.V)
+	edu := collectEducationTexts(doc.Education.V)
+	certs := collectCertificationTexts(doc.Certifications.V)
 	targetRoles := fallbackTargetRoles
 	if strings.TrimSpace(doc.TargetRole) != "" {
 		targetRoles = append([]string{strings.TrimSpace(doc.TargetRole)}, fallbackTargetRoles...)
 	}
+	fullName := ""
+	email := ""
+	location := ""
+	if profile != nil {
+		fullName = profile.FullName
+		location = profile.Location
+		if profile.Contact != nil {
+			email = profile.Contact.V.Email
+		}
+		if len(targetRoles) == 0 && profile.Preferences != nil {
+			targetRoles = profile.Preferences.V.TargetRoles
+		}
+	}
+	if doc.ContactOverride != nil {
+		if doc.ContactOverride.V.Email != nil && strings.TrimSpace(*doc.ContactOverride.V.Email) != "" {
+			email = strings.TrimSpace(*doc.ContactOverride.V.Email)
+		}
+		if doc.ContactOverride.V.Location != nil && strings.TrimSpace(*doc.ContactOverride.V.Location) != "" {
+			location = strings.TrimSpace(*doc.ContactOverride.V.Location)
+		}
+	}
 	return ats.CandidateSnapshot{
+		FullName:            fullName,
+		Location:            location,
+		Email:               email,
 		Headline:            doc.Headline,
 		Summary:             doc.Summary,
 		Skills:              doc.Skills.V,
 		HardSkills:          doc.HardSkills.V,
 		SoftSkills:          doc.SoftSkills.V,
 		TargetRoles:         targetRoles,
+		ExperienceCount:     len(doc.Experiences.V),
+		ExperienceHeaders:   headers,
 		ExperienceHighlight: highlights,
+		ProjectTexts:        projects,
+		OrganizationTexts:   orgs,
+		EducationTexts:      edu,
+		CertificationTexts:  certs,
 	}
 }
 
 func profileToSnapshot(p *models.CandidateProfile) ats.CandidateSnapshot {
+	headers := make([]string, 0, len(p.Experiences.V)*2)
 	highlights := make([]string, 0)
 	for _, exp := range p.Experiences.V {
+		if r := strings.TrimSpace(exp.Role); r != "" {
+			headers = append(headers, r)
+		}
+		if c := strings.TrimSpace(exp.Company); c != "" {
+			headers = append(headers, c)
+		}
 		highlights = append(highlights, exp.Highlights...)
 	}
 	var targetRoles []string
 	if p.Preferences != nil {
 		targetRoles = p.Preferences.V.TargetRoles
 	}
+	email := ""
+	if p.Contact != nil {
+		email = p.Contact.V.Email
+	}
 
 	return ats.CandidateSnapshot{
+		FullName:            p.FullName,
+		Location:            p.Location,
+		Email:               email,
 		Headline:            p.Headline,
 		Summary:             p.Summary,
 		Skills:              p.Skills.V,
 		HardSkills:          p.HardSkills.V,
 		SoftSkills:          p.SoftSkills.V,
 		TargetRoles:         targetRoles,
+		ExperienceCount:     len(p.Experiences.V),
+		ExperienceHeaders:   headers,
 		ExperienceHighlight: highlights,
+		ProjectTexts:        collectProjectTexts(p.Projects.V),
+		OrganizationTexts:   collectOrganizationTexts(p.Organizations.V),
+		EducationTexts:      collectEducationTexts(p.Education.V),
+		CertificationTexts:  collectCertificationTexts(p.Certifications.V),
 	}
+}
+
+func collectProjectTexts(items []models.ProjectItem) []string {
+	out := make([]string, 0, len(items))
+	for _, p := range items {
+		parts := []string{p.Name, p.Role, strings.Join(p.TechStack, " ")}
+		if p.Overview != nil {
+			parts = append(parts, *p.Overview)
+		}
+		if p.Description != nil {
+			parts = append(parts, *p.Description)
+		}
+		parts = append(parts, p.Highlights...)
+		out = append(out, strings.Join(parts, " "))
+	}
+	return out
+}
+
+func collectOrganizationTexts(items []models.OrganizationItem) []string {
+	out := make([]string, 0, len(items))
+	for _, o := range items {
+		parts := []string{o.Organization, o.Role, o.Description}
+		parts = append(parts, o.Highlights...)
+		out = append(out, strings.Join(parts, " "))
+	}
+	return out
+}
+
+func collectEducationTexts(items []models.EducationItem) []string {
+	out := make([]string, 0, len(items))
+	for _, e := range items {
+		parts := []string{e.School, e.Degree}
+		if e.Field != nil {
+			parts = append(parts, *e.Field)
+		}
+		parts = append(parts, e.Highlights...)
+		out = append(out, strings.Join(parts, " "))
+	}
+	return out
+}
+
+func collectCertificationTexts(items []models.CertificationItem) []string {
+	out := make([]string, 0, len(items))
+	for _, c := range items {
+		out = append(out, strings.TrimSpace(c.Name+" "+c.Issuer))
+	}
+	return out
 }
 
 func vacancyToSnapshot(v *models.Vacancy) ats.VacancySnapshot {

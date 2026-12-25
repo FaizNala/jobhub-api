@@ -37,6 +37,9 @@ func createCandidateProfilesTable(ctx context.Context) error {
 		table.String("target_vacancy_title").Nullable()
 		table.String("target_company").Nullable()
 		table.ForeignID("source_cv_id").Nullable().References("cv_documents").NullOnDelete()
+		table.Integer("source_cv_version").Nullable()
+		table.Timestamp("tailored_at").Nullable()
+		table.JSONB("last_tailor_report").Nullable()
 		table.Integer("version").Default(1)
 		table.Timestamp("archived_at").Nullable()
 		table.String("headline").Default("")
@@ -77,7 +80,8 @@ func createCandidateProfilesTable(ctx context.Context) error {
 		`CREATE UNIQUE INDEX cv_documents_one_tailored_per_vacancy ON cv_documents (user_id, target_vacancy_id) WHERE kind = 'tailored' AND archived_at IS NULL`,
 		`ALTER TABLE cv_documents ADD CONSTRAINT cv_documents_kind_check CHECK (kind IN ('base', 'tailored'))`,
 		`ALTER TABLE cv_documents ADD CONSTRAINT cv_documents_primary_not_archived_check CHECK (NOT (is_primary AND archived_at IS NOT NULL))`,
-		`ALTER TABLE cv_documents ADD CONSTRAINT cv_documents_tailored_integrity_check CHECK (kind = 'base' OR (target_vacancy_id IS NOT NULL AND source_cv_id IS NOT NULL AND include_in_matching = false))`,
+		// Allow ON DELETE SET NULL on hard-deleted vacancies/sources while still forbidding tailored CVs in matching.
+		`ALTER TABLE cv_documents ADD CONSTRAINT cv_documents_tailored_integrity_check CHECK (kind = 'base' OR include_in_matching = false)`,
 		`ALTER TABLE pipeline_items ADD CONSTRAINT pipeline_items_cv_document_id_fkey FOREIGN KEY (cv_document_id) REFERENCES cv_documents(id) ON DELETE SET NULL`,
 		`ALTER TABLE pipeline_items ADD CONSTRAINT pipeline_items_applied_cv_snapshot_id_fkey FOREIGN KEY (applied_cv_snapshot_id) REFERENCES cv_snapshots(id) ON DELETE SET NULL`,
 	}

@@ -1,13 +1,14 @@
 package routes
 
 import (
+	"time"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
-	"app/actions"
 	"app/app/billing"
 	authhandler "app/handlers/auth"
 	billinghandler "app/handlers/billing"
@@ -91,9 +92,11 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Post("/documents/{document}/set-primary", cv.SetPrimaryDocument).Name("cv.documents.set-primary")
 		route.Get("/snapshots/{snapshot}", cv.ShowSnapshot).Name("cv.snapshots.show")
 		route.Post("/calculate-ats", cv.ScoreATS).Name("cv.calculate-ats")
-		route.Post("/tailor", cv.StoreTailor).Middleware(middleware.ThrottlePerMinute(10), billing.HasCredits{MinMicroUSD: actions.MinTailorCreditsMicroUSD}).Name("cv.tailor.store")
+		route.Post("/tailor", cv.StoreTailor).Middleware(middleware.ThrottlePerMinute(10)).Timeout(90 * time.Second).Name("cv.tailor.store")
 		route.Get("/audits", cv.IndexAudits).Name("cv.audits.index")
-		route.Post("/audit", cv.StoreAudit).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("cv.audit.store")
+		route.Get("/audits/{audit}", cv.ShowAudit).Name("cv.audits.show")
+		route.Post("/audits/{audit}/apply", cv.ApplyAudit).Name("cv.audits.apply")
+		route.Post("/audit", cv.StoreAudit).Middleware(middleware.ThrottlePerMinute(10)).Timeout(90 * time.Second).Name("cv.audit.store")
 	})
 
 	protected.Prefix("/billing").Group(func(route *routing.Router) {
@@ -109,7 +112,7 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Delete("/sessions/{session}", hunter.DestroySession).Name("hunter.sessions.destroy")
 		route.Get("/sessions/{session}/messages", hunter.IndexMessages).Name("hunter.messages.index")
 		route.Delete("/sessions/{session}/messages", hunter.ClearMessages).Name("hunter.messages.clear")
-		route.Post("/prompt", hunter.StorePrompt).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("hunter.prompt.store")
-		route.Post("/sessions/{session}/stream", hunter.StreamPrompt).Middleware(billing.HasCredits{MinMicroUSD: 1000}).Name("hunter.prompt.stream")
+		route.Post("/prompt", hunter.StorePrompt).Middleware(middleware.ThrottlePerMinute(10), billing.HasCredits{MinMicroUSD: 1000}).Timeout(90 * time.Second).Name("hunter.prompt.store")
+		route.Post("/sessions/{session}/stream", hunter.StreamPrompt).Middleware(middleware.ThrottlePerMinute(10), billing.HasCredits{MinMicroUSD: 1000}).Name("hunter.prompt.stream")
 	})
 }

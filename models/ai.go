@@ -25,19 +25,31 @@ type AIModelConfig struct {
 }
 
 type CVAuditRewrite struct {
-	Section   string `json:"section"`
-	Original  string `json:"original"`
-	Suggested string `json:"suggested"`
-	Reason    string `json:"reason"`
+	Section          string   `json:"section"`
+	TargetType       string   `json:"target_type,omitempty"`
+	SourceID         string   `json:"source_id,omitempty"`
+	BulletIndex      *int     `json:"bullet_index,omitempty"`
+	Original         string   `json:"original"`
+	Suggested        string   `json:"suggested"`
+	Reason           string   `json:"reason"`
+	Verified         *bool    `json:"verified,omitempty"`
+	UnverifiedClaims []string `json:"unverified_claims,omitempty"`
 }
 
 type CVAuditResult struct {
-	OverallScore    int              `json:"overall_score"`
-	Summary         string           `json:"summary"`
-	Strengths       []string         `json:"strengths"`
-	Gaps            []string         `json:"gaps"`
-	MissingKeywords []string         `json:"missing_keywords"`
-	BulletRewrites  []CVAuditRewrite `json:"bullet_rewrites"`
+	OverallScore       int              `json:"overall_score"`
+	BaselineScore      *int             `json:"baseline_score,omitempty"`
+	ScoreMode          string           `json:"score_mode,omitempty"`
+	RubricVersion      string           `json:"rubric_version,omitempty"`
+	DeterministicScore *int             `json:"deterministic_score,omitempty"`
+	SemanticScore      *int             `json:"semantic_score,omitempty"`
+	SemanticChecks     map[string]bool  `json:"semantic_checks,omitempty"`
+	DetectedIssues     []string         `json:"detected_issues,omitempty"`
+	Summary            string           `json:"summary"`
+	Strengths          []string         `json:"strengths"`
+	Gaps               []string         `json:"gaps"`
+	MissingKeywords    []string         `json:"missing_keywords"`
+	BulletRewrites     []CVAuditRewrite `json:"bullet_rewrites"`
 }
 
 type CVAudit struct {
@@ -46,6 +58,11 @@ type CVAudit struct {
 	VacancyID        *int64                 `json:"vacancy_id"`
 	CVDocumentID     *int64                 `json:"cv_document_id,omitempty" db:"cv_document_id"`
 	CVVersion        *int                   `json:"cv_version,omitempty" db:"cv_version"`
+	CVTitle          *string                `json:"cv_title,omitempty" db:"cv_title"`
+	VacancyTitle     *string                `json:"vacancy_title,omitempty" db:"vacancy_title"`
+	VacancyCompany   *string                `json:"vacancy_company,omitempty" db:"vacancy_company"`
+	AppliedIndices   *db.JSON[[]int]        `json:"applied_indices,omitempty" db:"applied_indices"`
+	AppliedCVVersion *int                   `json:"applied_cv_version,omitempty" db:"applied_cv_version"`
 	HoldID           *int64                 `json:"hold_id"`
 	Tier             string                 `json:"tier"`
 	ModelUsed        string                 `json:"model_used"`

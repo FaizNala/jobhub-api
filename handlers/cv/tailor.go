@@ -20,6 +20,7 @@ type TailorInput struct {
 	VacancyID          int64  `json:"vacancy_id"`
 	JobID              int64  `json:"job_id"`
 	SourceCVID         int64  `json:"source_cv_id"`
+	AuditID            int64  `json:"audit_id"`
 	CustomInstructions string `json:"custom_instructions"`
 	IdempotencyKey     string `json:"idempotency_key"`
 }
@@ -67,6 +68,7 @@ func StoreTailor(r *web.Request) *web.Response {
 	outcome, err := actions.ExecuteCVTailor(r, user, actions.TailorCVInput{
 		VacancyID:          vacancyID,
 		SourceCVID:         form.SourceCVID,
+		AuditID:            form.AuditID,
 		CustomInstructions: form.CustomInstructions,
 		IdempotencyKey:     form.IdempotencyKey,
 	})
@@ -85,6 +87,11 @@ func StoreTailor(r *web.Request) *web.Response {
 			return web.JSON(map[string]any{
 				"message": "Insufficient AI credits to tailor a CV. Top up your wallet or upgrade your plan to continue.",
 			}).WithStatus(http.StatusPaymentRequired)
+		}
+		if errors.Is(err, actions.ErrTailorInProgress) || errors.Is(err, actions.ErrAuditKeyConflict) {
+			return web.JSON(map[string]any{
+				"message": "A CV tailoring request with this key is already running or was used for another target.",
+			}).WithStatus(http.StatusConflict)
 		}
 		if errors.Is(err, actions.ErrTailorSourceRequired) {
 			return web.JSON(map[string]any{

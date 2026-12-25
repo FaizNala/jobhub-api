@@ -32,6 +32,9 @@ func createBillingLedgerAndPaymentsTables(ctx context.Context) error {
 	if _, err := db.Exec(ctx, `CREATE UNIQUE INDEX credit_holds_one_active_hunter_per_user ON credit_holds (user_id) WHERE reference_type = 'hunter_prompt' AND status = 'held'`); err != nil {
 		return err
 	}
+	if _, err := db.Exec(ctx, `CREATE UNIQUE INDEX credit_holds_active_ref_unique ON credit_holds (user_id, reference_type, reference_id) WHERE status = 'held'`); err != nil {
+		return err
+	}
 
 	if err := schema.Create(ctx, "credit_ledger", func(table *schema.Blueprint) {
 		table.ID()

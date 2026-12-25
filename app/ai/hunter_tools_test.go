@@ -61,8 +61,8 @@ func TestDecodeHunterPlanResponseParsesParallelToolCallsAndFallbackJSON(t *testi
 	if err != nil {
 		t.Fatalf("decodeHunterPlanResponse() error = %v", err)
 	}
-	if plan.CVPatch == nil || plan.CVPatch.FullName != "Nala Kusuma" || len(plan.CVPatch.Experiences) != 1 || plan.CVPatch.Experiences[0].ID != "ai-exp-1" {
-		t.Fatalf("expected parsed CV patch with normalized ID, got %+v", plan.CVPatch)
+	if plan.CVPatch == nil || plan.CVPatch.FullName != "Nala Kusuma" || len(plan.CVPatch.Experiences) != 1 || plan.CVPatch.Experiences[0].ID != "" {
+		t.Fatalf("expected parsed CV patch without synthetic pre-merge ID, got %+v", plan.CVPatch)
 	}
 	if plan.SearchIntent == nil || plan.SearchIntent.WorkplaceType != models.WorkplaceRemote || plan.SearchIntent.Location != "Indonesia" {
 		t.Fatalf("expected parsed search intent, got %+v", plan.SearchIntent)

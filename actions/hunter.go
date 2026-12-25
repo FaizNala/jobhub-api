@@ -11,6 +11,7 @@ import (
 
 	"app/app/ai"
 	"app/app/ats"
+	"app/app/cveval"
 	"app/models"
 )
 
@@ -32,6 +33,74 @@ func seedWelcomeMessage(ctx context.Context, sessionID int64) error {
 		SuggestedPrompts: db.NewJSON(defaultWelcomePrompts()),
 	}
 	return model.Create(ctx, &welcome)
+}
+
+func seedAuditWelcomeMessage(ctx context.Context, sessionID int64, audit *models.CVAudit) error {
+	if audit == nil {
+		return seedWelcomeMessage(ctx, sessionID)
+	}
+	res := audit.Result.V
+	var b strings.Builder
+	cvTitle := cmp.Or(derefOptStr(audit.CVTitle), "your CV")
+	label := cvTitle
+	if vt := derefOptStr(audit.VacancyTitle); vt != "" {
+		vc := derefOptStr(audit.VacancyCompany)
+		roleLabel := vt
+		if vc != "" {
+			roleLabel = fmt.Sprintf("%s @ %s", vt, vc)
+		}
+		if strings.HasPrefix(strings.ToLower(vt), strings.ToLower(cvTitle)) {
+			label = roleLabel
+		} else {
+			label = fmt.Sprintf("%s for %s", cvTitle, roleLabel)
+		}
+	}
+	fmt.Fprintf(&b, "I loaded your Deep CV Audit for **%s** (**%d/100**).", label, res.OverallScore)
+	if s := strings.TrimSpace(res.Summary); s != "" {
+		b.WriteString("\n\n" + s)
+	}
+	if len(res.Gaps) > 0 {
+		b.WriteString("\n\nTop gaps to address:")
+		for _, g := range res.Gaps {
+			if len(res.Gaps) > 0 {
+				b.WriteString("\n- " + strings.TrimSpace(g))
+			}
+		}
+	}
+	prompts := []string{}
+	hasVerifiedRewrite := false
+	for _, rw := range res.BulletRewrites {
+		if rw.Verified == nil || *rw.Verified {
+			hasVerifiedRewrite = true
+			break
+		}
+	}
+	if hasVerifiedRewrite {
+		prompts = append(prompts, "Apply all suggested audit rewrites to this CV")
+	}
+	prompts = append(prompts, "Rewrite my weakest CV bullets based on this audit")
+	if audit.VacancyID != nil && *audit.VacancyID > 0 {
+		prompts = append(prompts, "Tailor my CV for this target role")
+	} else if len(res.MissingKeywords) > 0 {
+		prompts = append(prompts, "Ask me which missing keywords I actually have hands-on experience with")
+	}
+
+	welcome := models.HunterMessage{
+		SessionID:        sessionID,
+		Role:             models.HunterRoleAgent,
+		Content:          b.String(),
+		Steps:            db.NewJSON([]models.HunterStatusStep{}),
+		Jobs:             db.NewJSON([]models.Vacancy{}),
+		SuggestedPrompts: db.NewJSON(prompts),
+	}
+	return model.Create(ctx, &welcome)
+}
+
+func derefOptStr(ptr *string) string {
+	if ptr == nil {
+		return ""
+	}
+	return strings.TrimSpace(*ptr)
 }
 
 func FindOwnedHunterSession(ctx context.Context, userID, sessionID int64) (models.HunterSession, error) {
@@ -82,9 +151,22 @@ func CreateHunterSessionWithFocus(
 		session.FocusContext = &focusJSON
 	}
 
+	var auditForWelcome *models.CVAudit
+	if resolvedFocus != nil && resolvedFocus.AuditID > 0 {
+		if a, aErr := model.Query[models.CVAudit]().
+			WhereEq("id", resolvedFocus.AuditID).
+			WhereEq("user_id", user.ID).
+			First(ctx); aErr == nil {
+			auditForWelcome = &a
+		}
+	}
+
 	if err := db.Transaction(ctx, func(tx context.Context) error {
 		if err := model.Create(tx, &session); err != nil {
 			return err
+		}
+		if auditForWelcome != nil {
+			return seedAuditWelcomeMessage(tx, session.ID, auditForWelcome)
 		}
 		return seedWelcomeMessage(tx, session.ID)
 	}); err != nil {
@@ -138,7 +220,36 @@ func sanitizeAndResolveSessionFocus(
 	var (
 		cvID    int64
 		cvLabel string
+		auditID int64
+		vacID   = raw.VacancyID
 	)
+	if raw.AuditID > 0 {
+		if audit, err := model.Query[models.CVAudit]().
+			WhereEq("id", raw.AuditID).
+			WhereEq("user_id", userID).
+			First(ctx); err == nil {
+			auditID = audit.ID
+			if raw.CVDocumentID == 0 && audit.CVDocumentID != nil && *audit.CVDocumentID > 0 {
+				raw.CVDocumentID = *audit.CVDocumentID
+			}
+			if vacID == 0 && audit.VacancyID != nil && *audit.VacancyID > 0 {
+				vacID = *audit.VacancyID
+			}
+			if label == "" {
+				cvSnap := derefOptStr(audit.CVTitle)
+				vacSnap := derefOptStr(audit.VacancyTitle)
+				if cvSnap != "" && vacSnap != "" {
+					label = fmt.Sprintf("Audit: %s · %s", cvSnap, vacSnap)
+				} else if vacSnap != "" {
+					label = fmt.Sprintf("Audit: %s", vacSnap)
+				} else if cvSnap != "" {
+					label = fmt.Sprintf("Audit: %s", cvSnap)
+				} else {
+					label = fmt.Sprintf("Audit #%d (%d/100)", audit.ID, audit.Result.V.OverallScore)
+				}
+			}
+		}
+	}
 	if raw.CVDocumentID > 0 {
 		if doc, err := model.Query[models.CVDocument]().
 			WhereEq("id", raw.CVDocumentID).
@@ -178,12 +289,13 @@ func sanitizeAndResolveSessionFocus(
 				Label:          trimPipelineRunes(label, 120),
 				CVDocumentID:   cvID,
 				CVLabel:        cvLabel,
+				AuditID:        auditID,
 			}
 		}
 	}
 
-	if raw.VacancyID > 0 {
-		v, err := model.Query[models.Vacancy]().WhereEq("id", raw.VacancyID).First(ctx)
+	if vacID > 0 {
+		v, err := model.Query[models.Vacancy]().WhereEq("id", vacID).First(ctx)
 		if err == nil {
 			outKind := "vacancy"
 			if cvID > 0 {
@@ -203,6 +315,7 @@ func sanitizeAndResolveSessionFocus(
 				Label:        trimPipelineRunes(label, 120),
 				CVDocumentID: cvID,
 				CVLabel:      cvLabel,
+				AuditID:      auditID,
 			}
 		}
 	}
@@ -210,9 +323,17 @@ func sanitizeAndResolveSessionFocus(
 	if cvID > 0 {
 		return &models.HunterSessionFocus{
 			Kind:         "cv",
-			Label:        cvLabel,
+			Label:        cmp.Or(trimPipelineRunes(label, 120), cvLabel),
 			CVDocumentID: cvID,
 			CVLabel:      cvLabel,
+			AuditID:      auditID,
+		}
+	}
+	if auditID > 0 {
+		return &models.HunterSessionFocus{
+			Kind:    "cv",
+			Label:   cmp.Or(trimPipelineRunes(label, 120), "CV Audit"),
+			AuditID: auditID,
 		}
 	}
 	if kind == "cv" {
@@ -273,7 +394,11 @@ func buildFocusMetaFromResolved(focus *ai.HunterFocusContext) *models.HunterSess
 	var (
 		cvID    int64
 		cvLabel string
+		auditID int64
 	)
+	if focus.Audit != nil && focus.Audit.Audit != nil && focus.Audit.Audit.ID > 0 {
+		auditID = focus.Audit.Audit.ID
+	}
 	if focus.CVDocument != nil && focus.CVDocument.ID > 0 {
 		cvID = focus.CVDocument.ID
 		cvLabel = trimPipelineRunes(cmp.Or(focus.CVDocument.Title, focus.CVDocument.TargetRole, "CV"), 120)
@@ -294,6 +419,7 @@ func buildFocusMetaFromResolved(focus *ai.HunterFocusContext) *models.HunterSess
 			Label:          trimPipelineRunes(label, 120),
 			CVDocumentID:   cvID,
 			CVLabel:        cvLabel,
+			AuditID:        auditID,
 		}
 	}
 	if focus.Vacancy != nil {
@@ -307,6 +433,7 @@ func buildFocusMetaFromResolved(focus *ai.HunterFocusContext) *models.HunterSess
 			Label:        trimPipelineRunes(focus.Vacancy.Title+" @ "+focus.Vacancy.Company, 120),
 			CVDocumentID: cvID,
 			CVLabel:      cvLabel,
+			AuditID:      auditID,
 		}
 	}
 	if cvID > 0 {
@@ -315,6 +442,14 @@ func buildFocusMetaFromResolved(focus *ai.HunterFocusContext) *models.HunterSess
 			Label:        cvLabel,
 			CVDocumentID: cvID,
 			CVLabel:      cvLabel,
+			AuditID:      auditID,
+		}
+	}
+	if auditID > 0 {
+		return &models.HunterSessionFocus{
+			Kind:    "cv",
+			Label:   fmt.Sprintf("Audit #%d", auditID),
+			AuditID: auditID,
 		}
 	}
 	return nil
@@ -334,11 +469,15 @@ func resolveHunterFocusContext(
 		CVLibrary:   cvLibrary,
 		CVDocument:  activeCV,
 	}
+	if activeCV != nil || input.AuditID > 0 {
+		diag := cveval.AnalyzeCV(profile, activeCV, 0, false)
+		focus.CVDiagnostics = formatCVDiagnosticSummaries(diag.Issues, 6)
+	}
 	hasTarget := activeCV != nil
 
 	atsCandidate := profileToSnapshot(profile)
 	if activeCV != nil {
-		atsCandidate = cvDocumentToSnapshot(activeCV, nil)
+		atsCandidate = cvDocumentToSnapshot(activeCV, profile, nil)
 	}
 
 	if input.PipelineItemID > 0 {
@@ -376,6 +515,21 @@ func resolveHunterFocusContext(
 				Score:           match.Score,
 				MatchedKeywords: match.MatchedKeywords,
 				MissingKeywords: match.MissingKeywords,
+			}
+			hasTarget = true
+		}
+	}
+	if input.AuditID > 0 {
+		if a, err := model.Query[models.CVAudit]().
+			WhereEq("id", input.AuditID).
+			WhereEq("user_id", userID).
+			First(ctx); err == nil {
+			views := buildCVAuditViews(ctx, userID, []models.CVAudit{a})
+			focus.Audit = &ai.HunterAuditContext{
+				Audit:            &a,
+				CurrentCVVersion: views[0].CurrentCVVersion,
+				IsStale:          views[0].IsStale,
+				CanApply:         views[0].CanApply,
 			}
 			hasTarget = true
 		}
