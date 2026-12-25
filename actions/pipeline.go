@@ -3,6 +3,7 @@ package actions
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"app/app/ats"
 	"app/models"
 )
+
+var ErrPipelineSnapshotLocked = errors.New("cannot change CV on an applied pipeline item with a frozen snapshot")
 
 var validPipelineStages = []string{
 	models.StageScouted,
@@ -60,10 +63,13 @@ func UpsertPipelineItemWithCV(ctx context.Context, user *models.User, vacancyID 
 			"stage": normalizedStage,
 			"notes": db.NewJSON(mergedNotes),
 		}
-		if cvDocumentID != nil && *cvDocumentID > 0 {
-			values["cv_document_id"] = *cvDocumentID
-		} else if existing.CVDocumentID == nil && resolvedDoc != nil {
-			values["cv_document_id"] = resolvedDoc.ID
+		snapshotFrozen := existing.AppliedCVSnapshotID != nil && !models.IsPreApplyStage(normalizedStage)
+		if !snapshotFrozen {
+			if cvDocumentID != nil && *cvDocumentID > 0 {
+				values["cv_document_id"] = *cvDocumentID
+			} else if existing.CVDocumentID == nil && resolvedDoc != nil {
+				values["cv_document_id"] = resolvedDoc.ID
+			}
 		}
 		targetDoc := resolvedDoc
 		if targetDoc == nil && existing.CVDocumentID != nil {
@@ -160,14 +166,18 @@ func UpdatePipelineItemFields(ctx context.Context, item *models.PipelineItem, pa
 	}
 
 	values := db.Values{}
+	nextStage := strings.TrimSpace(patch.Stage)
 	if patch.CVDocumentID != nil && *patch.CVDocumentID > 0 {
+		unapplying := nextStage != "" && models.IsPreApplyStage(nextStage)
+		if item.AppliedCVSnapshotID != nil && !unapplying {
+			return ErrPipelineSnapshotLocked
+		}
 		if _, err := FindOwnedCVDocument(ctx, user, *patch.CVDocumentID); err != nil {
 			return err
 		}
 		values["cv_document_id"] = *patch.CVDocumentID
 	}
 
-	nextStage := strings.TrimSpace(patch.Stage)
 	if nextStage != "" {
 		if !IsValidPipelineStage(nextStage) {
 			return fmt.Errorf("invalid pipeline stage %q", nextStage)
@@ -273,7 +283,7 @@ func RefreshPipelineScores(ctx context.Context, user *models.User, items []model
 			if cached, ok := cvCache[docID]; ok {
 				candidate = cached
 			} else if doc, dErr := FindOwnedCVDocument(ctx, user, docID); dErr == nil {
-				snap := cvDocumentToSnapshot(&doc, nil)
+				snap := cvDocumentToSnapshot(&doc, profile, nil)
 				cvCache[docID] = snap
 				candidate = snap
 			}
@@ -322,7 +332,11 @@ func resolvePipelineCV(ctx context.Context, user *models.User, explicitID, exist
 
 func scoreVacancyWithCVOrProfile(ctx context.Context, user *models.User, doc *models.CVDocument, vacancy *models.Vacancy) int {
 	if doc != nil {
-		return ats.ScoreMatch(cvDocumentToSnapshot(doc, nil), vacancyToSnapshot(vacancy)).Score
+		var profileFallback *models.CandidateProfile
+		if p, pErr := GetOrBuildCandidateProfile(ctx, user); pErr == nil {
+			profileFallback = p
+		}
+		return ats.ScoreMatch(cvDocumentToSnapshot(doc, profileFallback, nil), vacancyToSnapshot(vacancy)).Score
 	}
 	return computeBaselineATS(ctx, user, vacancy)
 }

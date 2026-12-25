@@ -12,6 +12,7 @@ import (
 
 	"app/app/ai"
 	"app/app/ats"
+	"app/app/cveval"
 	"app/models"
 )
 
@@ -23,6 +24,7 @@ type hunterExecState struct {
 	actionSummaries []string
 	mutated         map[string]bool
 	extraUsage      ai.CompletionUsage
+	spentUsage      ai.CompletionUsage
 }
 
 type hunterStepPusher func(id, label, status string, meta map[string]any) error
@@ -71,6 +73,15 @@ func executeOneHunterToolCall(
 
 	case "get_cv_document":
 		return executeHunterGetCVDocument(prep, idx, tc, pushStep)
+
+	case "list_cv_audits":
+		return executeHunterListCVAudits(ctx, prep, idx, tc, pushStep)
+
+	case "get_cv_audit":
+		return executeHunterGetCVAudit(ctx, prep, idx, tc, pushStep)
+
+	case "apply_audit_fixes":
+		return executeHunterApplyAuditFixes(ctx, prep, state, tc, pushStep)
 
 	case "update_cv_document":
 		return executeHunterUpdateCVDocument(ctx, prep, state, tc, pushStep)
@@ -141,7 +152,7 @@ func executeOneHunterToolCall(
 		candidateSnap := profileToSnapshot(prep.Profile)
 		if args.CVDocumentID > 0 {
 			if doc, ok := prep.CVsByID[args.CVDocumentID]; ok {
-				candidateSnap = cvDocumentToSnapshot(doc, nil)
+				candidateSnap = cvDocumentToSnapshot(doc, prep.Profile, nil)
 			}
 		}
 		res := ats.ScoreMatch(candidateSnap, vacancyToSnapshot(&vacancy))
@@ -159,12 +170,37 @@ func executeOneHunterToolCall(
 		}), nil
 
 	case "update_cv_profile":
+		// Prevent overwriting the primary CV when a non-primary Role/Tailored CV is actively focused.
+		if prep.Focus != nil && prep.Focus.CVDocument != nil && !prep.Focus.CVDocument.IsPrimary {
+			return marshalToolError(fmt.Sprintf("A non-primary CV (cv_%d) is focused. Call update_cv_document with cv_handle=\"cv_%d\" or apply_audit_fixes instead of update_cv_profile.", prep.Focus.CVDocument.ID, prep.Focus.CVDocument.ID)), nil
+		}
 		patch, parseErr := ai.ParseHunterCVPatchArgs(tc.Arguments)
 		if parseErr != nil {
 			return marshalToolError("invalid CV update payload"), nil
 		}
 		if err := pushStep("step-cv-update", "Updating your CV Studio profile", models.HunterStepRunning, nil); err != nil {
 			return "", err
+		}
+		baselineText := cveval.BuildGroundingCorpus(prep.Profile, nil) + " " + prep.Prompt
+		if prep.Attachment != nil {
+			baselineText += " " + prep.Attachment.ExtractedText
+		}
+		beforeProfile := cloneProfileForValidation(prep.Profile)
+		preview := cloneProfileForValidation(prep.Profile)
+		applyHunterCVPatch(preview, &patch)
+		if introducedNewPlaceholder(beforeProfile, preview) {
+			_ = pushStep("step-cv-update", "Blocked placeholder text in CV update", models.HunterStepFailed, nil)
+			return marshalToolError("cannot save placeholder text ([X]%, TBD, pending measurement, belum terukur) into a CV; remove placeholders or ask the user for real figures"), nil
+		}
+		nextCorpus := cveval.BuildGroundingCorpus(preview, nil)
+		unverifiedClaims := cveval.FindUnverifiedClaims(baselineText, nextCorpus)
+		unverifiedTech := cveval.FindUnverifiedTechClaims(baselineText, nextCorpus, focusedMissingKeywords(prep))
+		allUnverified := append(unverifiedClaims, unverifiedTech...)
+		// Allow upstream-parsed PDF imports when local text extraction is empty, attaching a warning instead.
+		canGroundAgainstSource := prep.Attachment == nil || strings.TrimSpace(prep.Attachment.ExtractedText) != ""
+		if canGroundAgainstSource && len(allUnverified) > 0 {
+			_ = pushStep("step-cv-update", "Blocked unverified claims in CV update", models.HunterStepFailed, nil)
+			return marshalToolError("cannot save unverified numeric metrics or unowned skills (" + strings.Join(allUnverified, ", ") + ") into a CV; confirm them with the user first"), nil
 		}
 		var (
 			appliedMode  string
@@ -177,6 +213,10 @@ func executeOneHunterToolCall(
 			return "", saveErr
 		}
 		prep.Profile = savedProfile
+		if primaryDoc, pErr := findPrimaryCVDocument(ctx, prep.User.ID); pErr == nil && primaryDoc != nil {
+			prep.CVsByID[primaryDoc.ID] = primaryDoc
+			prep.CVVersionsByID[primaryDoc.ID] = primaryDoc.Version
+		}
 		refreshPersistedPipelineScores(ctx, prep.User, savedProfile)
 		state.cvUpdated = true
 		state.cvUpdateSummary = fmt.Sprintf("Mode: %s | Changes: %s", appliedMode, strings.Join(summaryItems, ", "))
@@ -192,11 +232,16 @@ func executeOneHunterToolCall(
 		if err := pushStep("step-cv-update", "Updated CV Studio profile", models.HunterStepCompleted, cvMeta); err != nil {
 			return "", err
 		}
-		return marshalToolResult(map[string]any{
+		result := map[string]any{
 			"ok":            true,
 			"mode":          appliedMode,
 			"summary_items": summaryItems,
-		}), nil
+		}
+		if !canGroundAgainstSource && len(allUnverified) > 0 {
+			result["unverified_claims"] = allUnverified
+			result["warning"] = "PDF text could not be extracted locally for verification. Confirm imported numbers and skills with the user."
+		}
+		return marshalToolResult(result), nil
 
 	case "search_vacancies":
 		intent := ai.ParseHunterIntentArgs(tc.Arguments)
@@ -568,11 +613,16 @@ func refreshPersistedPipelineScores(ctx context.Context, user *models.User, prof
 		return
 	}
 	candidate := profileToSnapshot(profile)
+	primaryDoc, _ := findPrimaryCVDocument(ctx, user.ID)
 	for i := range items {
 		if items[i].Vacancy == nil {
 			continue
 		}
 		if items[i].AppliedCVSnapshotID != nil || !models.IsPreApplyStage(items[i].Stage) {
+			continue
+		}
+		// Never overwrite ATS score for items linked to a different Role/Tailored CV.
+		if items[i].CVDocumentID != nil && primaryDoc != nil && *items[i].CVDocumentID != primaryDoc.ID {
 			continue
 		}
 		score := ats.ScoreMatch(candidate, vacancyToSnapshot(items[i].Vacancy)).Score

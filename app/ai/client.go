@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,7 +87,7 @@ func normalizeBaseAndTimeout(cfg services.AIConfig) (string, time.Duration) {
 	baseURL := strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.BaseURL), "https://openrouter.ai/api/v1"), "/")
 	timeout := cfg.Timeout
 	if timeout <= 0 {
-		timeout = 45 * time.Second
+		timeout = 60 * time.Second
 	}
 	return baseURL, timeout
 }
@@ -115,10 +117,8 @@ func CompleteAuditJSON(
 
 	baseURL, timeout := normalizeBaseAndTimeout(cfg)
 
-	maxTokens := pricing.MaxOutputTokens
-	if maxTokens <= 0 {
-		maxTokens = 1500
-	}
+	// Leave headroom for reasoning models that share max_tokens between thinking and JSON output.
+	maxTokens := min(max(pricing.MaxOutputTokens, 4096), 6144)
 
 	payload := map[string]any{
 		"model": pricing.ModelID,
@@ -127,7 +127,7 @@ func CompleteAuditJSON(
 			{"role": "user", "content": userPrompt},
 		},
 		"max_tokens":      maxTokens,
-		"temperature":     0.2,
+		"temperature":     0,
 		"stream":          false,
 		"response_format": buildAuditResponseFormat(pricing.SupportsJSONSchema),
 	}
@@ -138,20 +138,67 @@ func CompleteAuditJSON(
 		return nil, err
 	}
 
-	audit, err := parseAuditResult(extractStructuredContent(decoded))
+	rawContent := extractStructuredContent(decoded)
+	audit, err := parseAuditResult(rawContent)
+	accumUsage := CompletionUsage{
+		PromptTokens:     max(0, decoded.Usage.PromptTokens),
+		CompletionTokens: max(0, decoded.Usage.CompletionTokens),
+		CachedTokens:     max(0, decoded.Usage.PromptTokensDetails.CachedTokens),
+		CostUSD:          max(0, decoded.Usage.Cost),
+	}
 	if err != nil {
-		return nil, err
+		finishReason := ""
+		if len(decoded.Choices) > 0 {
+			finishReason = decoded.Choices[0].FinishReason
+		}
+		slog.Warn("ai audit parse failed, retrying once",
+			"model", cmp.Or(strings.TrimSpace(decoded.Model), pricing.ModelID),
+			"finish_reason", finishReason,
+			"len", len(rawContent),
+			"snippet", trimToRunes(rawContent, 240),
+			"err", err,
+		)
+		delete(payload, "response_format")
+		retryPrompt := userPrompt + "\n\nIMPORTANT: Return ONLY a single valid JSON object. overall_score must be an integer 0-100. bullet_rewrites must be an array of objects with section, target_type, source_id, bullet_index, original, suggested, reason."
+		if finishReason == "length" {
+			payload["max_tokens"] = 8192
+			retryPrompt += " Keep every summary, strength, gap, and reason concise (1 short sentence, under 25 words) so the full JSON completes cleanly."
+		}
+		payload["messages"] = []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": retryPrompt},
+		}
+		retryDecoded, retryErr := postStructuredPayload(ctx, cfg.APIKey, baseURL, timeout, pricing.ModelID, payload)
+		if retryErr != nil {
+			return nil, retryErr
+		}
+		decoded = retryDecoded
+		accumUsage.PromptTokens += max(0, decoded.Usage.PromptTokens)
+		accumUsage.CompletionTokens += max(0, decoded.Usage.CompletionTokens)
+		accumUsage.CachedTokens += max(0, decoded.Usage.PromptTokensDetails.CachedTokens)
+		accumUsage.CostUSD += max(0, decoded.Usage.Cost)
+		rawContent = extractStructuredContent(decoded)
+		audit, err = parseAuditResult(rawContent)
+		if err != nil {
+			retryFinish := ""
+			if len(decoded.Choices) > 0 {
+				retryFinish = decoded.Choices[0].FinishReason
+			}
+			slog.Warn("ai audit parse failed after retry",
+				"model", cmp.Or(strings.TrimSpace(decoded.Model), pricing.ModelID),
+				"finish_reason", retryFinish,
+				"len", len(rawContent),
+				"snippet", trimToRunes(rawContent, 240),
+				"err", err,
+			)
+			return nil, err
+		}
 	}
 
 	return &CompletionResult{
 		ModelUsed: cmp.Or(strings.TrimSpace(decoded.Model), pricing.ModelID),
 		Audit:     audit,
-		Usage: CompletionUsage{
-			PromptTokens:     max(0, decoded.Usage.PromptTokens),
-			CompletionTokens: max(0, decoded.Usage.CompletionTokens),
-			CachedTokens:     max(0, decoded.Usage.PromptTokensDetails.CachedTokens),
-			CostUSD:          max(0, decoded.Usage.Cost),
-		},
+		Usage:     accumUsage,
 	}, nil
 }
 
@@ -230,8 +277,9 @@ func decodeStructuredResponse(body []byte) (openAIChatResponse, error) {
 	}
 
 	var (
-		assembled strings.Builder
-		out       openAIChatResponse
+		assembled    strings.Builder
+		finishReason string
+		out          openAIChatResponse
 	)
 	for _, line := range strings.Split(trimmed, "\n") {
 		line = strings.TrimSpace(line)
@@ -273,6 +321,9 @@ func decodeStructuredResponse(body []byte) (openAIChatResponse, error) {
 		}
 		if len(chunk.Choices) > 0 {
 			assembled.WriteString(chunk.Choices[0].Delta.Content)
+			if chunk.Choices[0].FinishReason != "" {
+				finishReason = chunk.Choices[0].FinishReason
+			}
 		}
 	}
 	if assembled.Len() == 0 {
@@ -290,45 +341,200 @@ func decodeStructuredResponse(body []byte) (openAIChatResponse, error) {
 			} `json:"tool_calls"`
 		} `json:"message"`
 	}{})
+	out.Choices[0].FinishReason = finishReason
 	out.Choices[0].Message.Content = assembled.String()
 	return out, nil
 }
 
 func parseAuditResult(raw string) (models.CVAuditResult, error) {
-	trimmed := strings.TrimSpace(raw)
-	if strings.HasPrefix(trimmed, "```") {
-		trimmed = strings.TrimPrefix(trimmed, "```json")
-		trimmed = strings.TrimPrefix(trimmed, "```")
-		trimmed = strings.TrimSuffix(trimmed, "```")
-		trimmed = strings.TrimSpace(trimmed)
-	}
+	trimmed := extractJSONObject(raw)
 	if trimmed == "" {
 		return models.CVAuditResult{}, ErrInvalidStructuredOutput
 	}
 
-	var parsed models.CVAuditResult
-	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+	var wire struct {
+		OverallScore    json.RawMessage            `json:"overall_score"`
+		SemanticChecks  map[string]json.RawMessage `json:"semantic_checks"`
+		Summary         string                     `json:"summary"`
+		Strengths       []json.RawMessage          `json:"strengths"`
+		Gaps            []json.RawMessage          `json:"gaps"`
+		MissingKeywords []json.RawMessage          `json:"missing_keywords"`
+		BulletRewrites  []json.RawMessage          `json:"bullet_rewrites"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &wire); err != nil {
 		return models.CVAuditResult{}, fmt.Errorf("%w: %v", ErrInvalidStructuredOutput, err)
 	}
-	if strings.TrimSpace(parsed.Summary) == "" {
+	if strings.TrimSpace(wire.Summary) == "" {
 		return models.CVAuditResult{}, ErrInvalidStructuredOutput
 	}
 
-	parsed.OverallScore = min(100, max(0, parsed.OverallScore))
-	if parsed.Strengths == nil {
-		parsed.Strengths = []string{}
+	score := parseFlexibleInt(wire.OverallScore, 0)
+	parsed := models.CVAuditResult{
+		OverallScore:    min(100, max(0, score)),
+		SemanticChecks:  parseFlexibleBoolMap(wire.SemanticChecks),
+		Summary:         strings.TrimSpace(wire.Summary),
+		Strengths:       parseFlexibleStringSlice(wire.Strengths),
+		Gaps:            parseFlexibleStringSlice(wire.Gaps),
+		MissingKeywords: parseFlexibleStringSlice(wire.MissingKeywords),
+		BulletRewrites:  parseFlexibleRewrites(wire.BulletRewrites),
 	}
-	if parsed.Gaps == nil {
-		parsed.Gaps = []string{}
-	}
-	if parsed.MissingKeywords == nil {
-		parsed.MissingKeywords = []string{}
-	}
-	if parsed.BulletRewrites == nil {
-		parsed.BulletRewrites = []models.CVAuditRewrite{}
-	}
-
 	return parsed, nil
+}
+
+func parseFlexibleBoolMap(raw map[string]json.RawMessage) map[string]bool {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(raw))
+	for k, v := range raw {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		var b bool
+		if err := json.Unmarshal(v, &b); err == nil {
+			out[key] = b
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			switch strings.ToLower(strings.TrimSpace(s)) {
+			case "true", "1", "yes", "pass":
+				out[key] = true
+			case "false", "0", "no", "fail":
+				out[key] = false
+			}
+			continue
+		}
+		var n int
+		if err := json.Unmarshal(v, &n); err == nil {
+			if n == 1 {
+				out[key] = true
+			} else if n == 0 {
+				out[key] = false
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// extractJSONObject strips markdown code fences and surrounding prose around the outermost JSON object.
+func extractJSONObject(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "```") {
+		if firstNL := strings.IndexByte(trimmed, '\n'); firstNL >= 0 {
+			trimmed = trimmed[firstNL+1:]
+		}
+		if lastFence := strings.LastIndex(trimmed, "```"); lastFence >= 0 {
+			trimmed = trimmed[:lastFence]
+		}
+		trimmed = strings.TrimSpace(trimmed)
+	}
+	start := strings.IndexByte(trimmed, '{')
+	end := strings.LastIndexByte(trimmed, '}')
+	if start >= 0 && end > start {
+		return strings.TrimSpace(trimmed[start : end+1])
+	}
+	return trimmed
+}
+
+func parseFlexibleInt(raw json.RawMessage, fallback int) int {
+	if len(raw) == 0 {
+		return fallback
+	}
+	var asInt int
+	if err := json.Unmarshal(raw, &asInt); err == nil {
+		return asInt
+	}
+	var asFloat float64
+	if err := json.Unmarshal(raw, &asFloat); err == nil {
+		return int(math.Round(asFloat))
+	}
+	var asStr string
+	if err := json.Unmarshal(raw, &asStr); err == nil {
+		s := strings.TrimSpace(asStr)
+		if i, err := strconv.Atoi(s); err == nil {
+			return i
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return int(math.Round(f))
+		}
+	}
+	return fallback
+}
+
+func parseFlexibleOptInt(raw json.RawMessage) *int {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return nil
+	}
+	var asInt int
+	if err := json.Unmarshal(raw, &asInt); err == nil {
+		return &asInt
+	}
+	var asFloat float64
+	if err := json.Unmarshal(raw, &asFloat); err == nil {
+		v := int(math.Round(asFloat))
+		return &v
+	}
+	var asStr string
+	if err := json.Unmarshal(raw, &asStr); err == nil {
+		t := strings.TrimSpace(asStr)
+		if t == "" || strings.EqualFold(t, "null") {
+			return nil
+		}
+		if i, err := strconv.Atoi(t); err == nil {
+			return &i
+		}
+	}
+	return nil
+}
+
+func parseFlexibleStringSlice(items []json.RawMessage) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		var s string
+		if err := json.Unmarshal(item, &s); err == nil {
+			if t := strings.TrimSpace(s); t != "" {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+func parseFlexibleRewrites(items []json.RawMessage) []models.CVAuditRewrite {
+	out := make([]models.CVAuditRewrite, 0, len(items))
+	for _, item := range items {
+		var rw struct {
+			Section     string          `json:"section"`
+			TargetType  string          `json:"target_type"`
+			SourceID    string          `json:"source_id"`
+			BulletIndex json.RawMessage `json:"bullet_index"`
+			Original    string          `json:"original"`
+			Suggested   string          `json:"suggested"`
+			Reason      string          `json:"reason"`
+		}
+		if err := json.Unmarshal(item, &rw); err != nil {
+			continue
+		}
+		if strings.TrimSpace(rw.Suggested) == "" {
+			continue
+		}
+		out = append(out, models.CVAuditRewrite{
+			Section:     rw.Section,
+			TargetType:  rw.TargetType,
+			SourceID:    rw.SourceID,
+			BulletIndex: parseFlexibleOptInt(rw.BulletIndex),
+			Original:    rw.Original,
+			Suggested:   rw.Suggested,
+			Reason:      rw.Reason,
+		})
+	}
+	return out
 }
 
 func buildAuditResponseFormat(supportsSchema bool) map[string]any {
@@ -346,6 +552,7 @@ func buildAuditResponseFormat(supportsSchema bool) map[string]any {
 				"additionalProperties": false,
 				"required": []string{
 					"overall_score",
+					"semantic_checks",
 					"summary",
 					"strengths",
 					"gaps",
@@ -354,7 +561,25 @@ func buildAuditResponseFormat(supportsSchema bool) map[string]any {
 				},
 				"properties": map[string]any{
 					"overall_score": map[string]any{"type": "integer"},
-					"summary":       map[string]any{"type": "string"},
+					"semantic_checks": map[string]any{
+						"type":                 "object",
+						"additionalProperties": false,
+						"required": []string{
+							"specific_summary",
+							"outcome_or_craft_clear",
+							"skills_evidenced_in_work",
+							"concise_ats_phrasing",
+							"role_fit_alignment",
+						},
+						"properties": map[string]any{
+							"specific_summary":         map[string]any{"type": "boolean"},
+							"outcome_or_craft_clear":   map[string]any{"type": "boolean"},
+							"skills_evidenced_in_work": map[string]any{"type": "boolean"},
+							"concise_ats_phrasing":     map[string]any{"type": "boolean"},
+							"role_fit_alignment":       map[string]any{"type": "boolean"},
+						},
+					},
+					"summary": map[string]any{"type": "string"},
 					"strengths": map[string]any{
 						"type":  "array",
 						"items": map[string]any{"type": "string"},
@@ -372,12 +597,15 @@ func buildAuditResponseFormat(supportsSchema bool) map[string]any {
 						"items": map[string]any{
 							"type":                 "object",
 							"additionalProperties": false,
-							"required":             []string{"section", "original", "suggested", "reason"},
+							"required":             []string{"section", "target_type", "source_id", "bullet_index", "original", "suggested", "reason"},
 							"properties": map[string]any{
-								"section":   map[string]any{"type": "string"},
-								"original":  map[string]any{"type": "string"},
-								"suggested": map[string]any{"type": "string"},
-								"reason":    map[string]any{"type": "string"},
+								"section":      map[string]any{"type": "string"},
+								"target_type":  map[string]any{"type": "string", "enum": []string{"headline", "summary", "experience", "project"}},
+								"source_id":    map[string]any{"type": "string"},
+								"bullet_index": map[string]any{"type": []string{"integer", "null"}},
+								"original":     map[string]any{"type": "string"},
+								"suggested":    map[string]any{"type": "string"},
+								"reason":       map[string]any{"type": "string"},
 							},
 						},
 					},

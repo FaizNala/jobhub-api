@@ -119,6 +119,8 @@ func ListCVDocuments(ctx context.Context, user *models.User) (*CVDocumentListRes
 		}
 	}
 
+	populateVacancyActiveStatus(ctx, docs)
+
 	profile, _ := model.Query[models.CandidateProfile]().
 		WhereEq("user_id", user.ID).
 		First(ctx)
@@ -134,6 +136,38 @@ func ListCVDocuments(ctx context.Context, user *models.User) (*CVDocumentListRes
 	}, nil
 }
 
+func populateVacancyActiveStatus(ctx context.Context, docs []models.CVDocument) {
+	vacIDs := make([]int64, 0)
+	seen := make(map[int64]struct{})
+	for i := range docs {
+		if docs[i].TargetVacancyID == nil || *docs[i].TargetVacancyID <= 0 {
+			continue
+		}
+		id := *docs[i].TargetVacancyID
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		vacIDs = append(vacIDs, id)
+	}
+	if len(vacIDs) == 0 {
+		return
+	}
+	activeByID := make(map[int64]bool, len(vacIDs))
+	if vacancies, err := model.Query[models.Vacancy]().WhereIn("id", vacIDs).Get(ctx); err == nil {
+		for _, v := range vacancies {
+			activeByID[v.ID] = v.IsActive
+		}
+	}
+	for i := range docs {
+		if docs[i].TargetVacancyID == nil || *docs[i].TargetVacancyID <= 0 {
+			continue
+		}
+		active := activeByID[*docs[i].TargetVacancyID]
+		docs[i].IsVacancyActive = &active
+	}
+}
+
 func FindOwnedCVDocument(ctx context.Context, user *models.User, docID int64) (models.CVDocument, error) {
 	doc, err := model.Query[models.CVDocument]().
 		WhereEq("id", docID).
@@ -145,10 +179,17 @@ func FindOwnedCVDocument(ctx context.Context, user *models.User, docID int64) (m
 	if authErr := models.ViewCVDocument(&doc)(user); authErr != nil {
 		return models.CVDocument{}, authErr
 	}
-	if ent, entErr := ResolveEntitlements(ctx, user.ID); entErr == nil {
-		if isDocReadOnly(ctx, user.ID, &doc, ent.MaxBaseCVs) {
-			doc.IsReadOnly = true
-		}
+	ent, entErr := ResolveEntitlements(ctx, user.ID)
+	if entErr != nil {
+		return models.CVDocument{}, entErr
+	}
+	if isDocReadOnly(ctx, user.ID, &doc, ent.MaxBaseCVs) {
+		doc.IsReadOnly = true
+	}
+	if doc.TargetVacancyID != nil && *doc.TargetVacancyID > 0 {
+		single := []models.CVDocument{doc}
+		populateVacancyActiveStatus(ctx, single)
+		doc.IsVacancyActive = single[0].IsVacancyActive
 	}
 	return doc, nil
 }
@@ -164,6 +205,22 @@ func findPrimaryCVDocument(ctx context.Context, userID int64) (*models.CVDocumen
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load primary cv document: %w", err)
+	}
+	return &doc, nil
+}
+
+func findPrimaryCVDocumentForUpdate(tx context.Context, userID int64) (*models.CVDocument, error) {
+	doc, err := model.Query[models.CVDocument]().
+		WhereEq("user_id", userID).
+		WhereEq("is_primary", true).
+		WhereNull("archived_at").
+		LockForUpdate().
+		First(tx)
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock primary cv document: %w", err)
 	}
 	return &doc, nil
 }
@@ -263,127 +320,11 @@ func CreateBaseCVDocument(ctx context.Context, user *models.User, input CreateBa
 func UpdateCVDocument(ctx context.Context, user *models.User, docID int64, input UpdateCVDocumentInput) (*models.CVDocument, error) {
 	var updated models.CVDocument
 	err := db.TransactionWithAttempts(ctx, 3, func(tx context.Context) error {
-		doc, findErr := model.Query[models.CVDocument]().
-			WhereEq("id", docID).
-			WhereNull("archived_at").
-			LockForUpdate().
-			First(tx)
-		if findErr != nil {
-			return findErr
+		doc, updErr := updateCVDocumentTx(tx, user, docID, input)
+		if updErr != nil {
+			return updErr
 		}
-		if authErr := models.UpdateCVDocument(&doc)(user); authErr != nil {
-			return authErr
-		}
-
-		ent, entErr := ResolveEntitlements(tx, user.ID)
-		if entErr != nil {
-			return entErr
-		}
-		if isDocReadOnly(tx, user.ID, &doc, ent.MaxBaseCVs) {
-			return ErrCVDocumentReadOnly
-		}
-		if input.ExpectedVersion != nil && doc.Version != *input.ExpectedVersion {
-			return ErrCVVersionConflict
-		}
-
-		values := db.Values{}
-		if input.TemplateID != nil {
-			tpl := strings.TrimSpace(*input.TemplateID)
-			if !models.IsValidTemplateID(tpl) {
-				return fmt.Errorf("invalid template_id %q", tpl)
-			}
-			if tpl != doc.TemplateID && !slices.Contains(ent.AllowedTemplates, tpl) {
-				return ErrTemplateNotAllowed
-			}
-			values["template_id"] = tpl
-		}
-		if input.Title != nil {
-			values["title"] = strings.TrimSpace(*input.Title)
-		}
-		if input.TargetRole != nil {
-			values["target_role"] = strings.TrimSpace(*input.TargetRole)
-		}
-		if input.ClearSeniority {
-			values["seniority"] = nil
-		} else if input.Seniority != nil {
-			values["seniority"] = trimOptStr(input.Seniority)
-		}
-		if input.ClearSalaryMinOverride {
-			values["salary_min_override"] = nil
-		} else if input.SalaryMinOverride != nil {
-			values["salary_min_override"] = *input.SalaryMinOverride
-		}
-		if input.WorkplaceTypesOverride != nil {
-			clean := dedupeStrings(nil, *input.WorkplaceTypesOverride)
-			if len(clean) == 0 {
-				values["workplace_types_override"] = nil
-			} else {
-				values["workplace_types_override"] = db.NewJSON(clean)
-			}
-		}
-		if input.IncludeInMatching != nil && doc.Kind == models.CVKindBase {
-			nextMatch := *input.IncludeInMatching
-			if doc.IsPrimary {
-				nextMatch = true
-			} else if !ent.MultiCVMatching {
-				nextMatch = false
-			}
-			values["include_in_matching"] = nextMatch
-		}
-		if input.ClearContactOverride {
-			values["contact_override"] = nil
-		} else if input.ContactOverride != nil {
-			values["contact_override"] = db.NewJSON(*input.ContactOverride)
-		}
-		if input.Headline != nil {
-			values["headline"] = strings.TrimSpace(*input.Headline)
-		}
-		if input.Summary != nil {
-			values["summary"] = strings.TrimSpace(*input.Summary)
-		}
-		if input.Skills != nil {
-			values["skills"] = db.NewJSON(nonNilSlice(*input.Skills))
-		}
-		if input.HardSkills != nil {
-			values["hard_skills"] = db.NewJSON(nonNilSlice(*input.HardSkills))
-		}
-		if input.SoftSkills != nil {
-			values["soft_skills"] = db.NewJSON(nonNilSlice(*input.SoftSkills))
-		}
-
-		// Entity-Inheritance Lock: tailored CVs may rewrite or prune inherited entities, never invent new ones.
-		if doc.Kind == models.CVKindTailored && doc.SourceCVID != nil && hasEntityListPatch(input) {
-			sourceDoc, srcErr := model.Find[models.CVDocument](tx, *doc.SourceCVID)
-			if srcErr == nil {
-				if lockErr := enforceTailoredEntityLock(&sourceDoc, input); lockErr != nil {
-					return lockErr
-				}
-			}
-		}
-
-		if input.Experiences != nil {
-			values["experiences"] = db.NewJSON(nonNilSlice(*input.Experiences))
-		}
-		if input.Projects != nil {
-			values["projects"] = db.NewJSON(nonNilSlice(*input.Projects))
-		}
-		if input.Organizations != nil {
-			values["organizations"] = db.NewJSON(nonNilSlice(*input.Organizations))
-		}
-		if input.Education != nil {
-			values["education"] = db.NewJSON(nonNilSlice(*input.Education))
-		}
-		if input.Certifications != nil {
-			values["certifications"] = db.NewJSON(nonNilSlice(*input.Certifications))
-		}
-
-		if len(values) > 0 {
-			values["version"] = doc.Version + 1
-			if updErr := model.Update(tx, &doc, values); updErr != nil {
-				return fmt.Errorf("update cv document: %w", updErr)
-			}
-		}
-		updated = doc
+		updated = *doc
 		return nil
 	})
 	if err != nil {
@@ -394,6 +335,134 @@ func UpdateCVDocument(ctx context.Context, user *models.User, docID int64, input
 		enqueueCVScrapeDemand(ctx, user.ID, &updated)
 	}
 	return &updated, nil
+}
+
+func updateCVDocumentTx(tx context.Context, user *models.User, docID int64, input UpdateCVDocumentInput) (*models.CVDocument, error) {
+	doc, findErr := model.Query[models.CVDocument]().
+		WhereEq("id", docID).
+		WhereNull("archived_at").
+		LockForUpdate().
+		First(tx)
+	if findErr != nil {
+		return nil, findErr
+	}
+	if authErr := models.UpdateCVDocument(&doc)(user); authErr != nil {
+		return nil, authErr
+	}
+
+	ent, entErr := ResolveEntitlements(tx, user.ID)
+	if entErr != nil {
+		return nil, entErr
+	}
+	if isDocReadOnly(tx, user.ID, &doc, ent.MaxBaseCVs) {
+		return nil, ErrCVDocumentReadOnly
+	}
+	if input.ExpectedVersion != nil && doc.Version != *input.ExpectedVersion {
+		return nil, ErrCVVersionConflict
+	}
+
+	values := db.Values{}
+	if input.TemplateID != nil {
+		tpl := strings.TrimSpace(*input.TemplateID)
+		if !models.IsValidTemplateID(tpl) {
+			return nil, fmt.Errorf("invalid template_id %q", tpl)
+		}
+		if tpl != doc.TemplateID && !slices.Contains(ent.AllowedTemplates, tpl) {
+			return nil, ErrTemplateNotAllowed
+		}
+		values["template_id"] = tpl
+	}
+	if input.Title != nil {
+		values["title"] = strings.TrimSpace(*input.Title)
+	}
+	if input.TargetRole != nil {
+		values["target_role"] = strings.TrimSpace(*input.TargetRole)
+	}
+	if input.ClearSeniority {
+		values["seniority"] = nil
+	} else if input.Seniority != nil {
+		values["seniority"] = trimOptStr(input.Seniority)
+	}
+	if input.ClearSalaryMinOverride {
+		values["salary_min_override"] = nil
+	} else if input.SalaryMinOverride != nil {
+		values["salary_min_override"] = *input.SalaryMinOverride
+	}
+	if input.WorkplaceTypesOverride != nil {
+		clean := dedupeStrings(nil, *input.WorkplaceTypesOverride)
+		if len(clean) == 0 {
+			values["workplace_types_override"] = nil
+		} else {
+			values["workplace_types_override"] = db.NewJSON(clean)
+		}
+	}
+	if input.IncludeInMatching != nil && doc.Kind == models.CVKindBase {
+		nextMatch := *input.IncludeInMatching
+		if doc.IsPrimary {
+			nextMatch = true
+		} else if !ent.MultiCVMatching {
+			nextMatch = false
+		}
+		values["include_in_matching"] = nextMatch
+	}
+	if input.ClearContactOverride {
+		values["contact_override"] = nil
+	} else if input.ContactOverride != nil {
+		values["contact_override"] = db.NewJSON(*input.ContactOverride)
+	}
+	if input.Headline != nil {
+		values["headline"] = strings.TrimSpace(*input.Headline)
+	}
+	if input.Summary != nil {
+		values["summary"] = strings.TrimSpace(*input.Summary)
+	}
+	if input.Skills != nil {
+		values["skills"] = db.NewJSON(nonNilSlice(*input.Skills))
+	}
+	if input.HardSkills != nil {
+		values["hard_skills"] = db.NewJSON(nonNilSlice(*input.HardSkills))
+	}
+	if input.SoftSkills != nil {
+		values["soft_skills"] = db.NewJSON(nonNilSlice(*input.SoftSkills))
+	}
+
+	// Entity-Inheritance Lock: fail closed when source CV is missing so tailored CVs never invent entities.
+	if doc.Kind == models.CVKindTailored && hasEntityListPatch(input) {
+		if doc.SourceCVID == nil {
+			return nil, ErrTailoredCVEntityLock
+		}
+		sourceDoc, srcErr := model.Find[models.CVDocument](tx, *doc.SourceCVID)
+		if srcErr != nil {
+			return nil, ErrTailoredCVEntityLock
+		}
+		if lockErr := enforceTailoredEntityLock(&sourceDoc, input); lockErr != nil {
+			return nil, lockErr
+		}
+	}
+
+	if input.Experiences != nil {
+		values["experiences"] = db.NewJSON(nonNilSlice(*input.Experiences))
+	}
+	if input.Projects != nil {
+		values["projects"] = db.NewJSON(nonNilSlice(*input.Projects))
+	}
+	if input.Organizations != nil {
+		values["organizations"] = db.NewJSON(nonNilSlice(*input.Organizations))
+	}
+	if input.Education != nil {
+		values["education"] = db.NewJSON(nonNilSlice(*input.Education))
+	}
+	if input.Certifications != nil {
+		values["certifications"] = db.NewJSON(nonNilSlice(*input.Certifications))
+	}
+
+	if len(values) > 0 {
+		values["version"] = doc.Version + 1
+		if updErr := model.Update(tx, &doc, values); updErr != nil {
+			return nil, fmt.Errorf("update cv document: %w", updErr)
+		}
+	}
+	return &doc, nil
 }
 
 func DeleteCVDocument(ctx context.Context, user *models.User, docID int64) error {
@@ -414,10 +483,28 @@ func DeleteCVDocument(ctx context.Context, user *models.User, docID int64) error
 		}
 
 		now := date.Now(tx).UTC()
-		return model.Update(tx, &doc, db.Values{
+		if updErr := model.Update(tx, &doc, db.Values{
 			"archived_at":         now,
 			"include_in_matching": false,
-		})
+		}); updErr != nil {
+			return updErr
+		}
+		// Clear dangling CV references on pre-apply pipeline items while preserving frozen applied items.
+		linked, listErr := model.Query[models.PipelineItem]().
+			WhereEq("user_id", user.ID).
+			WhereEq("cv_document_id", doc.ID).
+			WhereNull("applied_cv_snapshot_id").
+			LockForUpdate().
+			Get(tx)
+		if listErr != nil {
+			return fmt.Errorf("lookup pre-apply pipeline items for archived cv: %w", listErr)
+		}
+		for i := range linked {
+			if updErr := model.Update(tx, &linked[i], db.Values{"cv_document_id": nil}); updErr != nil {
+				return fmt.Errorf("clear archived cv from pipeline item %d: %w", linked[i].ID, updErr)
+			}
+		}
+		return nil
 	})
 }
 
@@ -437,6 +524,13 @@ func SetPrimaryCVDocument(ctx context.Context, user *models.User, docID int64) (
 		}
 		if target.Kind != models.CVKindBase || target.ArchivedAt != nil {
 			return ErrInvalidPrimaryTarget
+		}
+		ent, entErr := ResolveEntitlements(tx, user.ID)
+		if entErr != nil {
+			return entErr
+		}
+		if isDocReadOnly(tx, user.ID, &target, ent.MaxBaseCVs) {
+			return ErrCVDocumentReadOnly
 		}
 
 		baseDocs, listErr := model.Query[models.CVDocument]().

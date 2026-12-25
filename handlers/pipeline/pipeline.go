@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"cmp"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -143,6 +144,11 @@ func Store(r *web.Request) *web.Response {
 
 	item, created, err := actions.UpsertPipelineItemWithCV(r, user, vacancyID, form.Stage, form.Notes, form.CVDocumentID)
 	if err != nil {
+		if errors.Is(err, actions.ErrPipelineSnapshotLocked) {
+			return web.JSON(map[string]any{
+				"message": "Cannot change the CV on an applied role with a frozen snapshot.",
+			}).WithStatus(http.StatusConflict)
+		}
 		return web.Fail(err)
 	}
 

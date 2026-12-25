@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -42,23 +43,27 @@ func CreateOrReuseCVSnapshot(ctx context.Context, user *models.User, doc *models
 	}
 	if doc.ContactOverride != nil {
 		ov := doc.ContactOverride.V
-		if ov.Email != nil && *ov.Email != "" {
-			contact.Email = *ov.Email
+		if ov.Email != nil && strings.TrimSpace(*ov.Email) != "" {
+			contact.Email = strings.TrimSpace(*ov.Email)
 		}
-		if ov.Phone != nil {
-			contact.Phone = ov.Phone
+		if ov.Phone != nil && strings.TrimSpace(*ov.Phone) != "" {
+			phone := strings.TrimSpace(*ov.Phone)
+			contact.Phone = &phone
 		}
-		if ov.Location != nil && *ov.Location != "" {
-			contact.Location = *ov.Location
+		if ov.Location != nil && strings.TrimSpace(*ov.Location) != "" {
+			contact.Location = strings.TrimSpace(*ov.Location)
 		}
-		if ov.Portfolio != nil {
-			contact.Portfolio = ov.Portfolio
+		if ov.Portfolio != nil && strings.TrimSpace(*ov.Portfolio) != "" {
+			portfolio := strings.TrimSpace(*ov.Portfolio)
+			contact.Portfolio = &portfolio
 		}
-		if ov.GitHub != nil {
-			contact.GitHub = ov.GitHub
+		if ov.GitHub != nil && strings.TrimSpace(*ov.GitHub) != "" {
+			github := strings.TrimSpace(*ov.GitHub)
+			contact.GitHub = &github
 		}
-		if ov.LinkedIn != nil {
-			contact.LinkedIn = ov.LinkedIn
+		if ov.LinkedIn != nil && strings.TrimSpace(*ov.LinkedIn) != "" {
+			linkedin := strings.TrimSpace(*ov.LinkedIn)
+			contact.LinkedIn = &linkedin
 		}
 		if ov.ShowGitHub != nil && !*ov.ShowGitHub {
 			contact.GitHub = nil

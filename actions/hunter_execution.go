@@ -22,6 +22,23 @@ import (
 
 var ErrHunterInProgress = errors.New("a hunter discovery stream is already running")
 
+type HunterPartialSettlementError struct {
+	Cause error
+}
+
+func (e *HunterPartialSettlementError) Error() string {
+	return e.Cause.Error()
+}
+
+func (e *HunterPartialSettlementError) Unwrap() error {
+	return e.Cause
+}
+
+func IsHunterPartialSettlement(err error) bool {
+	var partial *HunterPartialSettlementError
+	return errors.As(err, &partial)
+}
+
 type HunterExecutionOutcome struct {
 	Message      *models.HunterMessage `json:"message"`
 	Session      *models.HunterSession `json:"session"`
@@ -35,6 +52,7 @@ type HunterFocusInput struct {
 	PipelineItemID int64
 	VacancyID      int64
 	CVDocumentID   int64
+	AuditID        int64
 }
 
 type PreparedHunterExecution struct {
@@ -174,12 +192,13 @@ func PrepareHunterExecutionWithFocus(
 		Limit(15).
 		Get(ctx)
 
-	explicitFocus := focusInput.PipelineItemID > 0 || focusInput.VacancyID > 0 || focusInput.CVDocumentID > 0
+	explicitFocus := focusInput.PipelineItemID > 0 || focusInput.VacancyID > 0 || focusInput.CVDocumentID > 0 || focusInput.AuditID > 0
 	effectiveFocus := focusInput
 	if !explicitFocus && session.FocusContext != nil {
 		effectiveFocus.PipelineItemID = session.FocusContext.V.PipelineItemID
 		effectiveFocus.VacancyID = session.FocusContext.V.VacancyID
 		effectiveFocus.CVDocumentID = session.FocusContext.V.CVDocumentID
+		effectiveFocus.AuditID = session.FocusContext.V.AuditID
 	}
 
 	ent, err := ResolveEntitlements(ctx, user.ID)
@@ -210,6 +229,14 @@ func PrepareHunterExecutionWithFocus(
 		}
 	}
 
+	if effectiveFocus.CVDocumentID == 0 && effectiveFocus.AuditID > 0 {
+		if a, aErr := model.Query[models.CVAudit]().
+			WhereEq("id", effectiveFocus.AuditID).
+			WhereEq("user_id", user.ID).
+			First(ctx); aErr == nil && a.CVDocumentID != nil && *a.CVDocumentID > 0 {
+			effectiveFocus.CVDocumentID = *a.CVDocumentID
+		}
+	}
 	var activeCV *models.CVDocument
 	var activeCVID int64
 	if effectiveFocus.CVDocumentID > 0 {
@@ -286,7 +313,7 @@ func PrepareHunterExecutionWithFocus(
 		ReferenceType:  "hunter_prompt",
 		ReferenceID:    refID,
 		AmountMicroUSD: holdMicroUSD,
-		TTL:            5 * time.Minute,
+		TTL:            15 * time.Minute,
 	})
 	if err != nil {
 		if db.IsUniqueViolation(err) {
@@ -360,8 +387,7 @@ func RunHunterExecution(
 	}
 
 	if err := pushStep("step-intent", "Analyzing request and workspace context", models.HunterStepRunning, nil); err != nil {
-		settleOrRefundHunterHold(ctx, prep, ai.CompletionUsage{}, "")
-		return nil, err
+		return nil, settleOrRefundHunterHold(ctx, prep, ai.CompletionUsage{}, "", err)
 	}
 
 	const maxToolTurns = 5
@@ -395,6 +421,7 @@ func RunHunterExecution(
 		totalUsage.CompletionTokens += res.Usage.CompletionTokens
 		totalUsage.CachedTokens += res.Usage.CachedTokens
 		totalUsage.CostUSD += res.Usage.CostUSD
+		state.spentUsage = totalUsage
 		lastModelUsed = cmp.Or(res.ModelUsed, lastModelUsed)
 	}
 
@@ -404,8 +431,7 @@ func RunHunterExecution(
 				if errors.Is(expErr, billing.ErrInsufficientCredits) {
 					break
 				}
-				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-				return nil, expErr
+				return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, expErr)
 			}
 		}
 		toolChoice := "auto"
@@ -424,13 +450,11 @@ func RunHunterExecution(
 		)
 		accumulateUsage(turn)
 		if turnErr != nil {
-			settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-			return nil, turnErr
+			return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, turnErr)
 		}
 		if !intentPlanned {
 			if err := pushStep("step-intent", "Planned career co-pilot actions", models.HunterStepCompleted, nil); err != nil {
-				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-				return nil, err
+				return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, err)
 			}
 			intentPlanned = true
 		}
@@ -440,8 +464,7 @@ func RunHunterExecution(
 				intent := ai.ParseHunterIntentArgs(turn.Content)
 				if ai.HasIntentCriteria(intent) {
 					if searchErr := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); searchErr != nil {
-						settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-						return nil, searchErr
+						return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, searchErr)
 					}
 					planMessages = append(planMessages, turn.AssistantMessage)
 					planMessages = append(planMessages, map[string]any{
@@ -464,24 +487,24 @@ func RunHunterExecution(
 			finalContent = turn.Content
 			if !turn.StreamedContent && finalContent != "" && callbacks.OnDelta != nil {
 				if cbErr := callbacks.OnDelta(finalContent); cbErr != nil {
-					settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-					return nil, cbErr
+					return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, cbErr)
 				}
 			}
 			break
 		}
 
+		state.spentUsage = totalUsage
 		toolMessages, _, execErr := executeHunterToolCalls(ctx, prep, state, turn.ToolCalls, pushStep, callbacks)
 		if state.extraUsage.PromptTokens > 0 || state.extraUsage.CompletionTokens > 0 || state.extraUsage.CostUSD > 0 {
 			totalUsage.PromptTokens += state.extraUsage.PromptTokens
 			totalUsage.CompletionTokens += state.extraUsage.CompletionTokens
 			totalUsage.CachedTokens += state.extraUsage.CachedTokens
 			totalUsage.CostUSD += state.extraUsage.CostUSD
+			state.spentUsage = totalUsage
 			state.extraUsage = ai.CompletionUsage{}
 		}
 		if execErr != nil {
-			settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-			return nil, execErr
+			return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, execErr)
 		}
 		planMessages = append(planMessages, turn.AssistantMessage)
 		planMessages = append(planMessages, toolMessages...)
@@ -490,8 +513,11 @@ func RunHunterExecution(
 	if strings.TrimSpace(finalContent) == "" {
 		if expErr := ensureHunterHoldCoversNextTurn(ctx, prep, totalUsage, planMessages); expErr != nil {
 			if !errors.Is(expErr, billing.ErrInsufficientCredits) {
-				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-				return nil, expErr
+				return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, expErr)
+			}
+			finalContent = "I ran out of AI credits before finishing this turn. Any completed actions above were saved; top up your credits to continue."
+			if callbacks.OnDelta != nil {
+				_ = callbacks.OnDelta(finalContent)
 			}
 		} else {
 			finalTurn, finalErr := ai.RunHunterStreamTurn(
@@ -505,14 +531,12 @@ func RunHunterExecution(
 			)
 			accumulateUsage(finalTurn)
 			if finalErr != nil {
-				settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-				return nil, finalErr
+				return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, finalErr)
 			}
 			finalContent = finalTurn.Content
 			if !finalTurn.StreamedContent && finalContent != "" && callbacks.OnDelta != nil {
 				if cbErr := callbacks.OnDelta(finalContent); cbErr != nil {
-					settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed)
-					return nil, cbErr
+					return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, cbErr)
 				}
 			}
 		}
@@ -647,7 +671,9 @@ func RunHunterExecution(
 		}
 		return model.Update(tx, &prep.Session, sessionUpdates)
 	}); txErr != nil {
-		_, _ = billing.RefundHold(detached, prep.Hold.ID, models.HoldStatusRefunded)
+		refundCtx, refundCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer refundCancel()
+		_, _ = billing.RefundHold(refundCtx, prep.Hold.ID, models.HoldStatusRefunded)
 		return nil, fmt.Errorf("finalize hunter execution: %w", txErr)
 	}
 	if prep.SessionFocusToStore != nil {
@@ -670,9 +696,9 @@ func RunHunterExecution(
 	}, nil
 }
 
-func settleOrRefundHunterHold(ctx context.Context, prep *PreparedHunterExecution, usage ai.CompletionUsage, modelUsed string) {
+func settleOrRefundHunterHold(ctx context.Context, prep *PreparedHunterExecution, usage ai.CompletionUsage, modelUsed string, cause error) error {
 	if prep == nil || prep.Hold == nil {
-		return
+		return cause
 	}
 	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -680,7 +706,7 @@ func settleOrRefundHunterHold(ctx context.Context, prep *PreparedHunterExecution
 	// Settle whenever upstream tokens were spent so SSE disconnects never grant free tool-loop executions.
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.CostUSD > 0 {
 		actualMicroUSD := ai.CalculateActualCostMicroUSD(prep.Pricing, usage, prep.Hold.HeldMicroUSD)
-		_, _ = billing.SettleCredits(detached, billing.SettleInput{
+		if _, settleErr := billing.SettleCredits(detached, billing.SettleInput{
 			HoldID:         prep.Hold.ID,
 			ActualMicroUSD: actualMicroUSD,
 			Metadata: map[string]any{
@@ -690,10 +716,13 @@ func settleOrRefundHunterHold(ctx context.Context, prep *PreparedHunterExecution
 				"completion_tokens": usage.CompletionTokens,
 				"partial_abort":     true,
 			},
-		})
-		return
+		}); settleErr == nil && actualMicroUSD > 0 {
+			return &HunterPartialSettlementError{Cause: cause}
+		}
+		return cause
 	}
 	_, _ = billing.RefundHold(detached, prep.Hold.ID, models.HoldStatusRefunded)
+	return cause
 }
 
 func ensureHunterHoldCoversNextTurn(ctx context.Context, prep *PreparedHunterExecution, spentSoFar ai.CompletionUsage, messages []map[string]any) error {

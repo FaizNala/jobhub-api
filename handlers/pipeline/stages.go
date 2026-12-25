@@ -1,6 +1,9 @@
 package pipeline
 
 import (
+	"errors"
+	"net/http"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -58,6 +61,11 @@ func UpdateStage(r *web.Request) *web.Response {
 	}
 
 	if err := actions.TransitionPipelineStageWithCV(r, &item, form.Stage, form.CVDocumentID); err != nil {
+		if errors.Is(err, actions.ErrPipelineSnapshotLocked) {
+			return web.JSON(map[string]any{
+				"message": "Cannot change the CV on an applied role with a frozen snapshot.",
+			}).WithStatus(http.StatusConflict)
+		}
 		return web.Fail(err)
 	}
 

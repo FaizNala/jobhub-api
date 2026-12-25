@@ -100,18 +100,25 @@ func SettleCredits(ctx context.Context, input SettleInput) (*models.CreditHold, 
 
 	var hold models.CreditHold
 	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
-		var err error
+		preHold, err := model.Find[models.CreditHold](ctx, input.HoldID)
+		if err != nil {
+			return err
+		}
+		if preHold.Status != models.HoldStatusHeld {
+			return ErrHoldNotPending
+		}
+
+		// Lock wallet before hold to keep the same canonical lock order as ReserveCredits.
+		wallet, err := lockWalletByID(ctx, preHold.WalletID)
+		if err != nil {
+			return err
+		}
 		hold, err = lockHoldByID(ctx, input.HoldID)
 		if err != nil {
 			return err
 		}
-		if hold.Status != models.HoldStatusHeld {
+		if hold.Status != models.HoldStatusHeld || hold.WalletID != wallet.ID {
 			return ErrHoldNotPending
-		}
-
-		wallet, err := lockWalletByID(ctx, hold.WalletID)
-		if err != nil {
-			return err
 		}
 
 		nextReserved := max(0, wallet.ReservedMicroUSD-hold.HeldMicroUSD)
@@ -170,18 +177,24 @@ func RefundHold(ctx context.Context, holdID int64, targetStatus string) (*models
 
 	var hold models.CreditHold
 	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
-		var err error
+		preHold, err := model.Find[models.CreditHold](ctx, holdID)
+		if err != nil {
+			return err
+		}
+		if preHold.Status != models.HoldStatusHeld {
+			return ErrHoldNotPending
+		}
+
+		wallet, err := lockWalletByID(ctx, preHold.WalletID)
+		if err != nil {
+			return err
+		}
 		hold, err = lockHoldByID(ctx, holdID)
 		if err != nil {
 			return err
 		}
-		if hold.Status != models.HoldStatusHeld {
+		if hold.Status != models.HoldStatusHeld || hold.WalletID != wallet.ID {
 			return ErrHoldNotPending
-		}
-
-		wallet, err := lockWalletByID(ctx, hold.WalletID)
-		if err != nil {
-			return err
 		}
 
 		nextReserved := max(0, wallet.ReservedMicroUSD-hold.HeldMicroUSD)
@@ -213,18 +226,24 @@ func ExpandHold(ctx context.Context, holdID int64, deltaMicroUSD int64) (*models
 
 	var hold models.CreditHold
 	err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
-		var err error
+		preHold, err := model.Find[models.CreditHold](ctx, holdID)
+		if err != nil {
+			return err
+		}
+		if preHold.Status != models.HoldStatusHeld {
+			return ErrHoldNotPending
+		}
+
+		wallet, err := lockWalletByID(ctx, preHold.WalletID)
+		if err != nil {
+			return err
+		}
 		hold, err = lockHoldByID(ctx, holdID)
 		if err != nil {
 			return err
 		}
-		if hold.Status != models.HoldStatusHeld {
+		if hold.Status != models.HoldStatusHeld || hold.WalletID != wallet.ID {
 			return ErrHoldNotPending
-		}
-
-		wallet, err := lockWalletByID(ctx, hold.WalletID)
-		if err != nil {
-			return err
 		}
 		if wallet.AvailableMicroUSD() < deltaMicroUSD {
 			return ErrInsufficientCredits
@@ -232,6 +251,10 @@ func ExpandHold(ctx context.Context, holdID int64, deltaMicroUSD int64) (*models
 
 		nextReserved := wallet.ReservedMicroUSD + deltaMicroUSD
 		nextHeld := hold.HeldMicroUSD + deltaMicroUSD
+		nextExpiresAt := date.Now(ctx).UTC().Add(defaultHoldTTL)
+		if hold.ExpiresAt.After(nextExpiresAt) {
+			nextExpiresAt = hold.ExpiresAt
+		}
 		if updErr := model.Update(ctx, &wallet, db.Values{
 			"reserved_micro_usd": nextReserved,
 		}); updErr != nil {
@@ -239,6 +262,7 @@ func ExpandHold(ctx context.Context, holdID int64, deltaMicroUSD int64) (*models
 		}
 		if updErr := model.Update(ctx, &hold, db.Values{
 			"held_micro_usd": nextHeld,
+			"expires_at":     nextExpiresAt,
 		}); updErr != nil {
 			return fmt.Errorf("expand credit hold: %w", updErr)
 		}

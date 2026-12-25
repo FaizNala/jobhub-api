@@ -2,14 +2,13 @@ package ai
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 )
 
 func IsHunterReadTool(name string) bool {
 	switch strings.TrimSpace(name) {
-	case "get_cv_profile", "list_cv_documents", "get_cv_document", "list_tracked_jobs", "get_vacancy_detail", "score_ats_match":
+	case "get_cv_profile", "list_cv_documents", "get_cv_document", "list_cv_audits", "get_cv_audit", "list_tracked_jobs", "get_vacancy_detail", "score_ats_match":
 		return true
 	default:
 		return false
@@ -166,6 +165,54 @@ func ParseHunterCVDocumentIDArgs(raw string) (HunterCVDocumentIDArgs, error) {
 	return HunterCVDocumentIDArgs{CVDocumentID: cvID}, nil
 }
 
+func ParseHunterAuditIDArgs(raw string) (HunterAuditIDArgs, error) {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
+		return HunterAuditIDArgs{}, err
+	}
+	auditID, err := parseHandleFromMap(m, "audit_", "audit_handle", "audit_id")
+	if err != nil {
+		return HunterAuditIDArgs{}, err
+	}
+	return HunterAuditIDArgs{AuditID: auditID}, nil
+}
+
+func ParseHunterListAuditsArgs(raw string) HunterListAuditsArgs {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
+		return HunterListAuditsArgs{}
+	}
+	var out HunterListAuditsArgs
+	if cvID, err := parseHandleFromMap(m, "cv_", "cv_handle", "cv_document_id"); err == nil {
+		out.CVDocumentID = cvID
+	}
+	if vacID, err := parseHandleFromMap(m, "vac_", "vacancy_handle", "vacancy_id"); err == nil {
+		out.VacancyID = vacID
+	}
+	return out
+}
+
+func ParseHunterApplyAuditArgs(raw string) (HunterApplyAuditArgs, error) {
+	var m map[string]any
+	if err := unmarshalCleanedJSON(raw, &m); err != nil {
+		return HunterApplyAuditArgs{}, err
+	}
+	auditID, err := parseHandleFromMap(m, "audit_", "audit_handle", "audit_id")
+	if err != nil {
+		return HunterApplyAuditArgs{}, err
+	}
+	var parsed struct {
+		RewriteIndices []int    `json:"rewrite_indices"`
+		AddKeywords    []string `json:"add_keywords"`
+	}
+	_ = unmarshalCleanedJSON(raw, &parsed)
+	return HunterApplyAuditArgs{
+		AuditID:        auditID,
+		RewriteIndices: parsed.RewriteIndices,
+		AddKeywords:    parsed.AddKeywords,
+	}, nil
+}
+
 func ParseHunterCVDocumentPatchArgs(raw string) (HunterCVDocumentPatch, error) {
 	var m map[string]any
 	if err := unmarshalCleanedJSON(raw, &m); err != nil {
@@ -185,6 +232,7 @@ func ParseHunterCVDocumentPatchArgs(raw string) (HunterCVDocumentPatch, error) {
 	} else {
 		patch.Mode = "merge"
 	}
+	patch.HighlightsMode = normalizeHighlightsMode(patch.HighlightsMode)
 	patch.Title = trimToRunes(patch.Title, 255)
 	patch.TargetRole = trimToRunes(patch.TargetRole, 255)
 	patch.Headline = trimToRunes(patch.Headline, 255)
@@ -306,12 +354,24 @@ func stripJSONCodeFence(raw string) string {
 	return trimmed
 }
 
+func normalizeHighlightsMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "replace":
+		return "replace"
+	case "append":
+		return "append"
+	default:
+		return ""
+	}
+}
+
 func normalizeHunterCVPatch(p *HunterCVPatch) {
 	if strings.EqualFold(strings.TrimSpace(p.Mode), "replace") {
 		p.Mode = "replace"
 	} else {
 		p.Mode = "merge"
 	}
+	p.HighlightsMode = normalizeHighlightsMode(p.HighlightsMode)
 	p.FullName = trimToRunes(p.FullName, 255)
 	p.Headline = trimToRunes(p.Headline, 255)
 	p.Summary = trimToRunes(p.Summary, 5000)
@@ -323,18 +383,16 @@ func normalizeHunterCVPatch(p *HunterCVPatch) {
 		p.Preferences.SalaryPeriod = trimToRunes(p.Preferences.SalaryPeriod, 20)
 	}
 
+	// Keep omitted IDs empty so applyHunterCVPatch never collides on synthetic IDs before matching;
+	// unique IDs are assigned strictly after merge/dedupe.
 	for i := range p.Experiences {
-		if strings.TrimSpace(p.Experiences[i].ID) == "" {
-			p.Experiences[i].ID = fmt.Sprintf("ai-exp-%d", i+1)
-		}
+		p.Experiences[i].ID = strings.TrimSpace(p.Experiences[i].ID)
 		if p.Experiences[i].Highlights == nil {
 			p.Experiences[i].Highlights = []string{}
 		}
 	}
 	for i := range p.Projects {
-		if strings.TrimSpace(p.Projects[i].ID) == "" {
-			p.Projects[i].ID = fmt.Sprintf("ai-proj-%d", i+1)
-		}
+		p.Projects[i].ID = strings.TrimSpace(p.Projects[i].ID)
 		if p.Projects[i].TechStack == nil {
 			p.Projects[i].TechStack = []string{}
 		}
@@ -343,25 +401,19 @@ func normalizeHunterCVPatch(p *HunterCVPatch) {
 		}
 	}
 	for i := range p.Organizations {
-		if strings.TrimSpace(p.Organizations[i].ID) == "" {
-			p.Organizations[i].ID = fmt.Sprintf("ai-org-%d", i+1)
-		}
+		p.Organizations[i].ID = strings.TrimSpace(p.Organizations[i].ID)
 		if p.Organizations[i].Highlights == nil {
 			p.Organizations[i].Highlights = []string{}
 		}
 	}
 	for i := range p.Education {
-		if strings.TrimSpace(p.Education[i].ID) == "" {
-			p.Education[i].ID = fmt.Sprintf("ai-edu-%d", i+1)
-		}
+		p.Education[i].ID = strings.TrimSpace(p.Education[i].ID)
 		if p.Education[i].Highlights == nil {
 			p.Education[i].Highlights = []string{}
 		}
 	}
 	for i := range p.Certifications {
-		if strings.TrimSpace(p.Certifications[i].ID) == "" {
-			p.Certifications[i].ID = fmt.Sprintf("ai-cert-%d", i+1)
-		}
+		p.Certifications[i].ID = strings.TrimSpace(p.Certifications[i].ID)
 	}
 }
 
@@ -409,14 +461,63 @@ func buildHunterToolDefinitions() []map[string]any {
 		{
 			"type": "function",
 			"function": map[string]any{
+				"name":        "list_cv_audits",
+				"description": "List saved Deep CV Audit results owned by the user, optionally filtered by cv_handle or vacancy_handle.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"cv_handle":      map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
+						"vacancy_handle": map[string]any{"type": "string", "description": "Optional vacancy handle like vac_109."},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "get_cv_audit",
+				"description": "Load full saved Deep CV Audit findings (score, gaps, missing_keywords, indexed bullet_rewrites) by audit_handle (e.g. audit_7).",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"audit_handle"},
+					"properties": map[string]any{
+						"audit_handle": map[string]any{"type": "string", "description": "Typed audit handle like audit_7."},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "apply_audit_fixes",
+				"description": "Deterministically apply selected bullet_rewrites (by 0-based rewrite_indices) and/or add_keywords from a saved audit_handle in place without duplicating bullets.",
+				"parameters": map[string]any{
+					"type":     "object",
+					"required": []string{"audit_handle"},
+					"properties": map[string]any{
+						"audit_handle":    map[string]any{"type": "string", "description": "Typed audit handle like audit_7."},
+						"rewrite_indices": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"add_keywords":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
 				"name":        "update_cv_document",
 				"description": "Update a specific CV document by cv_handle (e.g. cv_42) without modifying other CVs.",
 				"parameters": map[string]any{
 					"type":     "object",
 					"required": []string{"cv_handle"},
 					"properties": map[string]any{
-						"cv_handle":                map[string]any{"type": "string", "description": "Typed CV handle like cv_42."},
-						"mode":                     map[string]any{"type": "string", "enum": []string{"merge", "replace"}},
+						"cv_handle": map[string]any{"type": "string", "description": "Typed CV handle like cv_42."},
+						"mode":      map[string]any{"type": "string", "enum": []string{"merge", "replace"}, "description": "Default merge preserves untouched sections; use replace to overwrite/deduplicate entire provided sections."},
+						"highlights_mode": map[string]any{
+							"type":        "string",
+							"enum":        []string{"replace", "append"},
+							"description": "Use replace when rewriting, polishing, or translating bullets on existing entries (prevents duplicate ID+EN bullets); use append only when adding new bullets without resending existing ones.",
+						},
 						"title":                    map[string]any{"type": "string"},
 						"target_role":              map[string]any{"type": "string"},
 						"headline":                 map[string]any{"type": "string"},
@@ -425,11 +526,83 @@ func buildHunterToolDefinitions() []map[string]any {
 						"workplace_types_override": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 						"hard_skills":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 						"soft_skills":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-						"experiences":              map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-						"projects":                 map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-						"organizations":            map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-						"education":                map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-						"certifications":           map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+						"experiences": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"company", "role", "period"},
+								"properties": map[string]any{
+									"id":         map[string]any{"type": "string"},
+									"company":    map[string]any{"type": "string"},
+									"role":       map[string]any{"type": "string"},
+									"period":     map[string]any{"type": "string"},
+									"location":   map[string]any{"type": "string"},
+									"highlights": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								},
+							},
+						},
+						"projects": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"name"},
+								"properties": map[string]any{
+									"id":         map[string]any{"type": "string"},
+									"name":       map[string]any{"type": "string"},
+									"role":       map[string]any{"type": "string"},
+									"period":     map[string]any{"type": "string"},
+									"tech_stack": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+									"overview":   map[string]any{"type": "string"},
+									"highlights": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+									"url":        map[string]any{"type": "string"},
+								},
+							},
+						},
+						"organizations": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"organization", "role"},
+								"properties": map[string]any{
+									"id":           map[string]any{"type": "string"},
+									"organization": map[string]any{"type": "string"},
+									"role":         map[string]any{"type": "string"},
+									"period":       map[string]any{"type": "string"},
+									"description":  map[string]any{"type": "string"},
+									"highlights":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								},
+							},
+						},
+						"education": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"school", "degree"},
+								"properties": map[string]any{
+									"id":         map[string]any{"type": "string"},
+									"school":     map[string]any{"type": "string"},
+									"degree":     map[string]any{"type": "string"},
+									"field":      map[string]any{"type": "string"},
+									"year":       map[string]any{"type": "string"},
+									"gpa":        map[string]any{"type": "string"},
+									"highlights": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+								},
+							},
+						},
+						"certifications": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":     "object",
+								"required": []string{"name", "issuer"},
+								"properties": map[string]any{
+									"id":             map[string]any{"type": "string"},
+									"name":           map[string]any{"type": "string"},
+									"issuer":         map[string]any{"type": "string"},
+									"issue_date":     map[string]any{"type": "string"},
+									"credential_url": map[string]any{"type": "string"},
+								},
+							},
+						},
 					},
 				},
 			},
@@ -471,12 +644,12 @@ func buildHunterToolDefinitions() []map[string]any {
 			"type": "function",
 			"function": map[string]any{
 				"name":        "get_vacancy_detail",
-				"description": "Fetch full details (requirements, description, tags, salary, URL) for a specific vacancy_id.",
+				"description": "Fetch full details (requirements, description, tags, salary, URL) for a vacancy. Provide vacancy_handle (e.g. vac_109) or vacancy_id.",
 				"parameters": map[string]any{
-					"type":     "object",
-					"required": []string{"vacancy_id"},
+					"type": "object",
 					"properties": map[string]any{
-						"vacancy_id": map[string]any{"type": "integer"},
+						"vacancy_handle": map[string]any{"type": "string", "description": "Vacancy handle like vac_109."},
+						"vacancy_id":     map[string]any{"type": "integer"},
 					},
 				},
 			},
@@ -485,13 +658,13 @@ func buildHunterToolDefinitions() []map[string]any {
 			"type": "function",
 			"function": map[string]any{
 				"name":        "score_ats_match",
-				"description": "Compute exact ATS match score, matched keywords, and missing keywords for a vacancy against the active or specified CV handle.",
+				"description": "Compute exact ATS match score, matched keywords, and missing keywords for a vacancy against the active or specified CV handle. Provide vacancy_handle (e.g. vac_109) or vacancy_id.",
 				"parameters": map[string]any{
-					"type":     "object",
-					"required": []string{"vacancy_id"},
+					"type": "object",
 					"properties": map[string]any{
-						"vacancy_id": map[string]any{"type": "integer"},
-						"cv_handle":  map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
+						"vacancy_handle": map[string]any{"type": "string", "description": "Vacancy handle like vac_109."},
+						"vacancy_id":     map[string]any{"type": "integer"},
+						"cv_handle":      map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
 					},
 				},
 			},
@@ -533,7 +706,12 @@ func buildHunterToolDefinitions() []map[string]any {
 						"mode": map[string]any{
 							"type":        "string",
 							"enum":        []string{"merge", "replace"},
-							"description": "Default to merge to update provided scalar/contact fields and add or enrich entries without wiping omitted sections; use replace only when explicitly asked to overwrite entire sections.",
+							"description": "Default to merge to update provided scalar/contact fields and match entries by id without wiping omitted sections; use replace when deduplicating or rewriting entire provided sections.",
+						},
+						"highlights_mode": map[string]any{
+							"type":        "string",
+							"enum":        []string{"replace", "append"},
+							"description": "Use replace when rewriting, polishing, or translating bullets on existing entries (prevents duplicate ID+EN bullets); use append only when adding new bullets without resending existing ones.",
 						},
 						"full_name": map[string]any{"type": "string"},
 						"headline":  map[string]any{"type": "string"},
@@ -569,6 +747,7 @@ func buildHunterToolDefinitions() []map[string]any {
 								"type":     "object",
 								"required": []string{"company", "role", "period"},
 								"properties": map[string]any{
+									"id":         map[string]any{"type": "string", "description": "Existing item id from <candidate_context> to update in place without duplicating."},
 									"company":    map[string]any{"type": "string"},
 									"role":       map[string]any{"type": "string"},
 									"period":     map[string]any{"type": "string"},
@@ -583,6 +762,7 @@ func buildHunterToolDefinitions() []map[string]any {
 								"type":     "object",
 								"required": []string{"name"},
 								"properties": map[string]any{
+									"id":         map[string]any{"type": "string", "description": "Existing item id from <candidate_context> to update in place without duplicating."},
 									"name":       map[string]any{"type": "string"},
 									"role":       map[string]any{"type": "string"},
 									"period":     map[string]any{"type": "string"},
@@ -599,6 +779,7 @@ func buildHunterToolDefinitions() []map[string]any {
 								"type":     "object",
 								"required": []string{"organization", "role"},
 								"properties": map[string]any{
+									"id":           map[string]any{"type": "string", "description": "Existing item id from <candidate_context> to update in place without duplicating."},
 									"organization": map[string]any{"type": "string"},
 									"role":         map[string]any{"type": "string"},
 									"period":       map[string]any{"type": "string"},
@@ -613,6 +794,7 @@ func buildHunterToolDefinitions() []map[string]any {
 								"type":     "object",
 								"required": []string{"school", "degree"},
 								"properties": map[string]any{
+									"id":         map[string]any{"type": "string", "description": "Existing item id from <candidate_context> to update in place without duplicating."},
 									"school":     map[string]any{"type": "string"},
 									"degree":     map[string]any{"type": "string"},
 									"field":      map[string]any{"type": "string"},
@@ -628,6 +810,7 @@ func buildHunterToolDefinitions() []map[string]any {
 								"type":     "object",
 								"required": []string{"name", "issuer"},
 								"properties": map[string]any{
+									"id":             map[string]any{"type": "string", "description": "Existing item id from <candidate_context> to update in place without duplicating."},
 									"name":           map[string]any{"type": "string"},
 									"issuer":         map[string]any{"type": "string"},
 									"issue_date":     map[string]any{"type": "string"},
@@ -643,13 +826,13 @@ func buildHunterToolDefinitions() []map[string]any {
 			"type": "function",
 			"function": map[string]any{
 				"name":        "add_to_tracker",
-				"description": "Add a vacancy_id to the candidate's application Tracker or update its stage if already tracked.",
+				"description": "Add a vacancy to the candidate's application Tracker or update its stage if already tracked. Provide vacancy_handle (e.g. vac_109) or vacancy_id.",
 				"parameters": map[string]any{
-					"type":     "object",
-					"required": []string{"vacancy_id"},
+					"type": "object",
 					"properties": map[string]any{
-						"vacancy_id": map[string]any{"type": "integer"},
-						"cv_handle":  map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
+						"vacancy_handle": map[string]any{"type": "string", "description": "Vacancy handle like vac_109."},
+						"vacancy_id":     map[string]any{"type": "integer"},
+						"cv_handle":      map[string]any{"type": "string", "description": "Optional CV handle like cv_42."},
 						"stage": map[string]any{
 							"type": "string",
 							"enum": []string{"scouted", "shortlisted", "applied", "interviewing", "offered", "rejected"},

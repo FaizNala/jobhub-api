@@ -241,3 +241,119 @@ func TestCVDocumentsDowngradeReadOnlyIDORAndTailoredEntityLock(t *testing.T) {
 
 	client.WithToken(ownerToken).DeleteJSON(fmt.Sprintf("/api/v1/cv/documents/%d", secondary.ID), nil).AssertNoContent()
 }
+
+func TestWave2SnapshotPhoneFreezeDeleteAndVacancyActive(t *testing.T) {
+	client := tests.New(t)
+	ownerToken, ownerID := registerUserForTest(client, "wave2-docs@example.com")
+
+	phone := "+628123456789"
+	client.WithToken(ownerToken).PutJSON("/api/v1/cv/profile", map[string]any{
+		"full_name": "Nala Dev",
+		"headline":  "Go Engineer",
+		"summary":   "Builds reliable Go services.",
+		"contact": map[string]any{
+			"email": "wave2-docs@example.com",
+			"phone": phone,
+		},
+	}).AssertOK()
+
+	primary, err := model.Query[models.CVDocument]().WhereEq("user_id", ownerID).WhereEq("is_primary", true).First(client.Context())
+	if err != nil {
+		t.Fatalf("load primary cv: %v", err)
+	}
+	// Empty contact_override.phone must not wipe master profile phone in frozen snapshots.
+	client.WithToken(ownerToken).PutJSON(fmt.Sprintf("/api/v1/cv/documents/%d", primary.ID), map[string]any{
+		"contact_override": map[string]any{"phone": ""},
+	}).AssertOK()
+
+	closedVac := client.Create(factories.Vacancy, func(v *models.Vacancy) {
+		v.Title = "Closed Go Role"
+		v.Company = "ClosedCo"
+	})
+	if _, err := db.Table("vacancies").WhereEq("id", closedVac.ID).Update(client.Context(), db.Values{"is_active": false}); err != nil {
+		t.Fatalf("deactivate vacancy: %v", err)
+	}
+	tailored := models.CVDocument{
+		UserID:             ownerID,
+		Kind:               models.CVKindTailored,
+		Title:              "Tailored Closed",
+		TargetRole:         "Closed Go Role",
+		TemplateID:         models.TemplateClassicATS,
+		TargetVacancyID:    &closedVac.ID,
+		TargetVacancyTitle: &closedVac.Title,
+		TargetCompany:      &closedVac.Company,
+		SourceCVID:         &primary.ID,
+		Version:            1,
+		Skills:             db.NewJSON([]string{}),
+		HardSkills:         db.NewJSON([]string{}),
+		SoftSkills:         db.NewJSON([]string{}),
+		Experiences:        db.NewJSON([]models.WorkExperience{}),
+		Projects:           db.NewJSON([]models.ProjectItem{}),
+		Organizations:      db.NewJSON([]models.OrganizationItem{}),
+		Education:          db.NewJSON([]models.EducationItem{}),
+		Certifications:     db.NewJSON([]models.CertificationItem{}),
+	}
+	if err := model.Create(client.Context(), &tailored); err != nil {
+		t.Fatalf("seed tailored cv: %v", err)
+	}
+
+	// ListCVDocuments must expose is_vacancy_active=false on tailored doc targeting inactive vacancy.
+	docsRes := client.WithToken(ownerToken).GetJSON("/api/v1/cv/documents").AssertOK().JSON[struct {
+		Data struct {
+			Documents []models.CVDocument `json:"documents"`
+		} `json:"data"`
+	}]()
+	foundFlag := false
+	for _, d := range docsRes.Data.Documents {
+		if d.ID == tailored.ID {
+			if d.IsVacancyActive == nil || *d.IsVacancyActive {
+				t.Fatalf("expected is_vacancy_active=false on tailored doc, got %+v", d.IsVacancyActive)
+			}
+			foundFlag = true
+		}
+	}
+	if !foundFlag {
+		t.Fatalf("tailored doc %d not returned in list", tailored.ID)
+	}
+
+	// Apply on active vacancy -> snapshot preserves master phone & freezes cv_document_id (409 on change).
+	activeVac := client.Create(factories.Vacancy, func(v *models.Vacancy) {
+		v.Title = "Active Go Role"
+		v.Company = "OpenCo"
+		v.IsActive = true
+	})
+	appliedPipe := client.WithToken(ownerToken).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id":     activeVac.ID,
+		"cv_document_id": primary.ID,
+		"stage":          models.StageApplied,
+	}).AssertCreated().JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+	if appliedPipe.AppliedCVSnapshotID == nil {
+		t.Fatal("expected frozen snapshot on applied pipeline item")
+	}
+	snap, err := model.Find[models.CVSnapshot](client.Context(), *appliedPipe.AppliedCVSnapshotID)
+	if err != nil || snap.Snapshot.V.Contact.Phone == nil || *snap.Snapshot.V.Contact.Phone != phone {
+		t.Fatalf("expected snapshot phone preserved as %q, got %+v (err=%v)", phone, snap.Snapshot.V.Contact.Phone, err)
+	}
+
+	// Changing cv_document_id on applied item without un-applying must return 409 Conflict.
+	client.WithToken(ownerToken).PutJSON(fmt.Sprintf("/api/v1/pipeline/%d/stage", appliedPipe.ID), map[string]any{
+		"stage":          models.StageInterviewing,
+		"cv_document_id": tailored.ID,
+	}).AssertStatus(409)
+
+	// Deleting tailored CV must clear cv_document_id on pre-apply pipeline items.
+	prePipe := client.WithToken(ownerToken).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id":     closedVac.ID,
+		"cv_document_id": tailored.ID,
+		"stage":          models.StageShortlisted,
+	}).AssertCreated().JSON[struct {
+		Data models.PipelineItem `json:"data"`
+	}]().Data
+	client.WithToken(ownerToken).DeleteJSON(fmt.Sprintf("/api/v1/cv/documents/%d", tailored.ID), nil).AssertNoContent()
+	reloadedPre, _ := model.Find[models.PipelineItem](client.Context(), prePipe.ID)
+	if reloadedPre.CVDocumentID != nil {
+		t.Fatalf("expected pre-apply pipeline cv_document_id cleared on CV delete, got %+v", reloadedPre.CVDocumentID)
+	}
+}

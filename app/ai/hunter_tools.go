@@ -28,17 +28,42 @@ type HunterAttachment struct {
 	ExtractedText string
 }
 
+type HunterAuditContext struct {
+	Audit            *models.CVAudit
+	CurrentCVVersion *int
+	IsStale          bool
+	CanApply         bool
+}
+
 type HunterFocusContext struct {
-	PipelineItem *models.PipelineItem
-	Vacancy      *models.Vacancy
-	CVDocument   *models.CVDocument
-	CVLibrary    []models.CVDocument
-	ATSMatch     *ATSBaseline
-	TrackedJobs  []models.PipelineItem
+	PipelineItem  *models.PipelineItem
+	Vacancy       *models.Vacancy
+	CVDocument    *models.CVDocument
+	CVLibrary     []models.CVDocument
+	CVDiagnostics []string
+	Audit         *HunterAuditContext
+	ATSMatch      *ATSBaseline
+	TrackedJobs   []models.PipelineItem
+}
+
+type HunterAuditIDArgs struct {
+	AuditID int64 `json:"audit_id"`
+}
+
+type HunterListAuditsArgs struct {
+	CVDocumentID int64 `json:"cv_document_id,omitempty"`
+	VacancyID    int64 `json:"vacancy_id,omitempty"`
+}
+
+type HunterApplyAuditArgs struct {
+	AuditID        int64    `json:"audit_id"`
+	RewriteIndices []int    `json:"rewrite_indices,omitempty"`
+	AddKeywords    []string `json:"add_keywords,omitempty"`
 }
 
 type HunterCVPatch struct {
 	Mode           string                     `json:"mode,omitempty"`
+	HighlightsMode string                     `json:"highlights_mode,omitempty"`
 	FullName       string                     `json:"full_name,omitempty"`
 	Headline       string                     `json:"headline,omitempty"`
 	Summary        string                     `json:"summary,omitempty"`
@@ -58,6 +83,7 @@ type HunterCVPatch struct {
 type HunterCVDocumentPatch struct {
 	CVDocumentID           int64                      `json:"cv_document_id,omitempty"`
 	Mode                   string                     `json:"mode,omitempty"`
+	HighlightsMode         string                     `json:"highlights_mode,omitempty"`
 	Title                  string                     `json:"title,omitempty"`
 	TargetRole             string                     `json:"target_role,omitempty"`
 	Headline               string                     `json:"headline,omitempty"`
@@ -550,6 +576,16 @@ func consumeHunterSSEStream(
 					}
 				}
 			}
+		}
+	}
+
+	if usage.CompletionTokens == 0 {
+		outLen := fullContent.Len()
+		for _, tc := range tcMap {
+			outLen += len(tc.Name) + len(tc.Arguments)
+		}
+		if outLen > 0 {
+			usage.CompletionTokens = max(1, int64(outLen+3)/4)
 		}
 	}
 

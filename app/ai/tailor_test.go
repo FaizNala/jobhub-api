@@ -69,8 +69,8 @@ func TestApplyTailorProjectionImmutabilitySkillsAndNumericVerifier(t *testing.T)
 		!strings.Contains(strings.Join(report.SuggestedSkillsToConfirm, ","), "Terraform") {
 		t.Fatalf("expected unowned Kubernetes routed to suggested_skills_to_confirm, got %+v", report.SuggestedSkillsToConfirm)
 	}
-	if !strings.Contains(strings.Join(report.UnverifiedClaims, ","), "45%") || report.Verified {
-		t.Fatalf("expected invented 45%% claim flagged unverified, got %+v", report)
+	if report.Verified || len(report.UnverifiedClaims) != 0 {
+		t.Fatalf("expected report.Verified=false from DroppedUnknownIDs and numeric grounding delegated to cveval, got %+v", report)
 	}
 }
 
