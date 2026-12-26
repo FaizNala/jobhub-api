@@ -78,6 +78,7 @@ func API(route *routing.Router, cfg *config.Config) {
 		route.Put("/{item}/stage", pipeline.UpdateStage).Name("pipeline.stage.update")
 		route.Post("/{item}/notes", pipeline.StoreNote).Name("pipeline.notes.store")
 		route.Put("/{item}/draft", pipeline.UpdateDraft).Name("pipeline.draft.update")
+		route.Post("/{item}/draft/generate", pipeline.GenerateDraft).Middleware(middleware.ThrottlePerMinute(10)).Timeout(60 * time.Second).Name("pipeline.draft.generate")
 		route.Delete("/{item}", pipeline.Destroy).Name("pipeline.destroy")
 	})
 
