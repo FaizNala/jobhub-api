@@ -254,22 +254,30 @@ func AppendPipelineNote(ctx context.Context, item *models.PipelineItem, rawNote 
 	return UpdatePipelineItemFields(ctx, item, PipelineItemPatch{Note: rawNote})
 }
 
-// RefreshPipelineScores recomputes live baseline ATS scores only for pre-apply items with no frozen snapshot.
+// RefreshPipelineScores recomputes live baseline ATS scores only for pre-apply items with no frozen snapshot,
+// and annotates each vacancy's MatchMeta using the same CV-matching scorer used in Explore and Daily Match Deck.
 func RefreshPipelineScores(ctx context.Context, user *models.User, items []models.PipelineItem) {
 	if len(items) == 0 || user == nil {
 		return
 	}
-	profile, err := GetOrBuildCandidateProfile(ctx, user)
+	profile, eligibleCVs, _, _, err := LoadUserMatchingCVs(ctx, user, 0)
 	if err != nil {
-		return
+		profile, err = GetOrBuildCandidateProfile(ctx, user)
+		if err != nil {
+			return
+		}
 	}
 	primaryCandidate := profileToSnapshot(profile)
 	cvCache := make(map[int64]ats.CandidateSnapshot)
+	vacancies := make([]models.Vacancy, 0, len(items))
+	vacancyIndices := make([]int, 0, len(items))
 
 	for i := range items {
 		if items[i].Vacancy == nil {
 			continue
 		}
+		vacancies = append(vacancies, *items[i].Vacancy)
+		vacancyIndices = append(vacancyIndices, i)
 		if items[i].AppliedCVSnapshotID != nil || !models.IsPreApplyStage(items[i].Stage) {
 			if items[i].AppliedATSScore != nil {
 				frozen := *items[i].AppliedATSScore
@@ -290,6 +298,13 @@ func RefreshPipelineScores(ctx context.Context, user *models.User, items []model
 		}
 		score := ats.ScoreMatch(candidate, vacancyToSnapshot(items[i].Vacancy)).Score
 		items[i].ATSScore = &score
+	}
+
+	if len(vacancies) > 0 {
+		AnnotateVacanciesWithMatchMeta(vacancies, profile, eligibleCVs)
+		for k, idx := range vacancyIndices {
+			items[idx].Vacancy.MatchMeta = vacancies[k].MatchMeta
+		}
 	}
 }
 
