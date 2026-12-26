@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+app.exe
+storage/
+tests/
+.agents/
+.air.toml
+AGENTS.md
+CLAUDE.md
+skills-lock.json
