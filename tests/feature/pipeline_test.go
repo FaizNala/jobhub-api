@@ -1,10 +1,13 @@
 package feature_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 
 	"app/database/factories"
@@ -169,4 +172,163 @@ func issuePipelineToken(client *laraveltest.Client, email string) string {
 		} `json:"data"`
 	}
 	return res.JSON[envelope]().Data.Token
+}
+
+func TestPipelineGenerateEmailDraftCreditsOwnershipPreservesToAndRefundsOnFailure(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20129/v1",
+		"AI_API_KEY":         "test-draft-key",
+		"AI_MODEL":           "test-fast-model",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+
+	ownerToken, ownerID := registerUserForTest(client, "draft-owner@example.com")
+	otherToken := issuePipelineToken(client, "draft-other@example.com")
+
+	type docEnv struct {
+		Data models.CVDocument `json:"data"`
+	}
+	baseCV := client.WithToken(ownerToken).PostJSON("/api/v1/cv/documents", map[string]any{
+		"title":       "Software Engineer CV",
+		"target_role": "Go Engineer",
+		"headline":    "Go Backend Developer",
+		"hard_skills": []string{"Go", "PostgreSQL"},
+	}).AssertCreated().JSON[docEnv]().Data
+
+	vacancy := client.Create(factories.Vacancy, func(v *models.Vacancy) {
+		v.Title = "Senior Go Engineer"
+		v.Company = "Acme Corp"
+		v.Tags = db.NewJSON([]string{"Go", "PostgreSQL"})
+	})
+
+	type itemEnv struct {
+		Data models.PipelineItem `json:"data"`
+	}
+	item := client.WithToken(ownerToken).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id": vacancy.ID,
+		"stage":      models.StageShortlisted,
+	}).AssertCreated().JSON[itemEnv]().Data
+
+	// Preserve existing recipient email.
+	client.WithToken(ownerToken).PutJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft", item.ID), map[string]any{
+		"to": "recruiter@acme.co",
+	}).AssertOK()
+
+	// Anti-IDOR check.
+	client.WithToken(otherToken).PostJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft/generate", item.ID), map[string]any{
+		"cv_document_id": baseCV.ID,
+	}).AssertNotFound()
+
+	// Below 5-credit floor -> 402.
+	if _, err := db.Table("credit_wallets").WhereEq("user_id", ownerID).Update(client.Context(), db.Values{
+		"topup_balance_micro_usd": int64(2_000),
+	}); err != nil {
+		t.Fatalf("seed low wallet: %v", err)
+	}
+	client.WithToken(ownerToken).PostJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft/generate", item.ID), map[string]any{
+		"cv_document_id": baseCV.ID,
+	}).AssertStatus(http.StatusPaymentRequired)
+
+	// Fund wallet with 50 credits.
+	if _, err := db.Table("credit_wallets").WhereEq("user_id", ownerID).Update(client.Context(), db.Values{
+		"topup_balance_micro_usd": int64(50_000),
+	}); err != nil {
+		t.Fatalf("fund wallet: %v", err)
+	}
+
+	draftJSON, _ := json.Marshal(map[string]any{
+		"subject": "Application: Senior Go Engineer at Acme Corp",
+		"body":    "Hi Hiring Team, I am interested in the Senior Go Engineer role and bring Go and PostgreSQL experience.",
+	})
+	aiFake := httpclienttest.New(client).Respond(
+		"localhost:20129/v1/chat/completions",
+		httpclienttest.JSON(map[string]any{
+			"model": "test-fast-model",
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": string(draftJSON),
+				},
+			}},
+			"usage": map[string]any{"prompt_tokens": 500, "completion_tokens": 120},
+		}),
+	)
+
+	res1 := client.WithToken(ownerToken).PostJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft/generate", item.ID), map[string]any{
+		"cv_document_id":  baseCV.ID,
+		"idempotency_key": "draft-idem-1",
+	}).AssertOK().
+		AssertJSONPath("data.item.email_draft.to", "recruiter@acme.co").
+		AssertJSONPath("data.item.email_draft.subject", "Application: Senior Go Engineer at Acme Corp")
+
+	type draftExecEnv struct {
+		Data struct {
+			Wallet struct {
+				AvailableMicroUSD int64 `json:"available_micro_usd"`
+			} `json:"wallet"`
+			Item models.PipelineItem `json:"item"`
+		} `json:"data"`
+	}
+	balAfterFirst := res1.JSON[draftExecEnv]().Data.Wallet.AvailableMicroUSD
+	if balAfterFirst >= 50_000 {
+		t.Fatalf("expected wallet balance to decrease after draft generation, got %d", balAfterFirst)
+	}
+
+	// Replaying with same idempotency_key returns existing draft without double charge.
+	resReplay := client.WithToken(ownerToken).PostJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft/generate", item.ID), map[string]any{
+		"cv_document_id":  baseCV.ID,
+		"idempotency_key": "draft-idem-1",
+	}).AssertOK()
+	if got := resReplay.JSON[draftExecEnv]().Data.Wallet.AvailableMicroUSD; got != balAfterFirst {
+		t.Fatalf("expected replay balance %d, got %d", balAfterFirst, got)
+	}
+	_ = aiFake
+}
+
+func TestPipelineGenerateEmailDraftRefundsOnUpstreamFailure(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"AI_BASE_URL":        "http://localhost:20130/v1",
+		"AI_API_KEY":         "test-draft-key",
+		"AI_MODEL":           "test-fast-model",
+		"AI_TIMEOUT_SECONDS": "15",
+	}))
+	token, userID := registerUserForTest(client, "draft-refund@example.com")
+	if _, err := db.Table("credit_wallets").WhereEq("user_id", userID).Update(client.Context(), db.Values{
+		"topup_balance_micro_usd": int64(50_000),
+	}); err != nil {
+		t.Fatalf("fund wallet: %v", err)
+	}
+
+	vacancy := client.Create(factories.Vacancy, func(v *models.Vacancy) {
+		v.Title = "Senior Go Engineer"
+		v.Company = "RefundTest Co"
+	})
+	type itemEnv struct {
+		Data models.PipelineItem `json:"data"`
+	}
+	item := client.WithToken(token).PostJSON("/api/v1/pipeline", map[string]any{
+		"vacancy_id": vacancy.ID,
+		"stage":      models.StageShortlisted,
+	}).AssertCreated().JSON[itemEnv]().Data
+
+	httpclienttest.New(client).Respond(
+		"localhost:20130/v1/chat/completions",
+		httpclienttest.Status(http.StatusInternalServerError),
+	)
+
+	client.WithToken(token).PostJSON(fmt.Sprintf("/api/v1/pipeline/%d/draft/generate", item.ID), map[string]any{
+		"idempotency_key": "draft-idem-fail",
+	}).AssertStatus(http.StatusBadGateway)
+
+	type walletEnv struct {
+		Data struct {
+			Wallet struct {
+				AvailableMicroUSD int64 `json:"available_micro_usd"`
+			} `json:"wallet"`
+		} `json:"data"`
+	}
+	balAfterFail := client.WithToken(token).GetJSON("/api/v1/billing/wallet").AssertOK().JSON[walletEnv]().Data.Wallet.AvailableMicroUSD
+	if balAfterFail != 50_000 {
+		t.Fatalf("expected refunded balance 50000 after failure, got %d", balAfterFail)
+	}
 }
