@@ -357,11 +357,69 @@ func ListHunterMessages(ctx context.Context, user *models.User, sessionID int64)
 	if _, err := FindOwnedHunterSession(ctx, user.ID, sessionID); err != nil {
 		return nil, err
 	}
-	return model.Query[models.HunterMessage]().
+	messages, err := model.Query[models.HunterMessage]().
 		WhereEq("session_id", sessionID).
 		OrderBy("id").
 		Limit(100).
 		Get(ctx)
+	if err != nil || len(messages) == 0 {
+		return messages, err
+	}
+
+	// Refresh embedded job snapshots from live vacancies so hydrated descriptions appear in chat history.
+	idSet := make(map[int64]struct{})
+	ids := make([]int64, 0)
+	for i := range messages {
+		for _, v := range messages[i].Jobs.V {
+			if v.ID > 0 {
+				if _, ok := idSet[v.ID]; !ok {
+					idSet[v.ID] = struct{}{}
+					ids = append(ids, v.ID)
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return messages, nil
+	}
+
+	liveRows, lErr := model.Query[models.Vacancy]().
+		WhereIn("id", ids).
+		Get(ctx)
+	if lErr != nil || len(liveRows) == 0 {
+		return messages, nil
+	}
+	liveByID := make(map[int64]models.Vacancy, len(liveRows))
+	for _, row := range liveRows {
+		liveByID[row.ID] = row
+	}
+	for i := range messages {
+		jobs := messages[i].Jobs.V
+		if len(jobs) == 0 {
+			continue
+		}
+		updated := false
+		for j := range jobs {
+			if live, ok := liveByID[jobs[j].ID]; ok {
+				jobs[j].Description = live.Description
+				jobs[j].Requirements = live.Requirements
+				jobs[j].Tags = live.Tags
+				jobs[j].Salary = live.Salary
+				jobs[j].SalaryMin = live.SalaryMin
+				jobs[j].SalaryMax = live.SalaryMax
+				jobs[j].SalaryCurrency = live.SalaryCurrency
+				jobs[j].SalaryPeriod = live.SalaryPeriod
+				jobs[j].WorkplaceType = live.WorkplaceType
+				jobs[j].EmploymentType = live.EmploymentType
+				jobs[j].IsActive = live.IsActive
+				updated = true
+			}
+		}
+		if updated {
+			messages[i].Jobs = db.NewJSON(jobs)
+		}
+	}
+	return messages, nil
 }
 
 func ClearHunterMessages(ctx context.Context, user *models.User, sessionID int64) error {

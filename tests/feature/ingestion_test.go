@@ -264,8 +264,13 @@ func TestDemandTargetsCooldownDailyCapAndTargetsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SyncDueScrapeTargets failed: %v", err)
 	}
-	if summary.PausedIdle != 1 || summary.TargetsProcessed != 2 || summary.VacanciesUpserted != 1 {
+	if summary.PausedIdle != 1 || summary.TargetsProcessed != 1 || summary.VacanciesUpserted != 1 {
 		t.Fatalf("unexpected target sync summary: %+v", summary)
+	}
+	t1, _ := model.Query[models.ScrapeTarget]().WhereEq("query", "performance marketing").First(ctx)
+	t2, _ := model.Query[models.ScrapeTarget]().WhereEq("query", "accounting").First(ctx)
+	if t1.LastSyncedAt == nil || t2.LastSyncedAt != nil {
+		t.Fatalf("expected cap=1 to sync only target 1 and leave target 2 pending, t1=%v t2=%v", t1.LastSyncedAt, t2.LastSyncedAt)
 	}
 	serpCalls := 0
 	for _, sent := range fakeHTTP.Sent() {
@@ -706,7 +711,7 @@ func TestFreshnessGateAndCompanyDiverseNewestFeed(t *testing.T) {
 	freshDate := now.AddDate(0, 0, -1).Format("2006-01-02")
 	staleDate := now.AddDate(0, 0, -45).Format("2006-01-02")
 
-	upserted, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
+	upsertedFirst, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
 		{
 			Title:          "Old Archived Role",
 			Company:        "StaleCorp",
@@ -723,6 +728,11 @@ func TestFreshnessGateAndCompanyDiverseNewestFeed(t *testing.T) {
 			SourceProvider: "kalibrr",
 			ExternalID:     "wm-1",
 		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertNormalizedVacancies (seed) failed: %v", err)
+	}
+	upsertedSecond, err := actions.UpsertNormalizedVacancies(ctx, []scraper.NormalizedVacancy{
 		{
 			Title:          "Store Supervisor A",
 			Company:        "Kopi Nusantara",
@@ -751,6 +761,7 @@ func TestFreshnessGateAndCompanyDiverseNewestFeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertNormalizedVacancies failed: %v", err)
 	}
+	upserted := upsertedFirst + upsertedSecond
 	if upserted != 4 {
 		t.Fatalf("expected 4 fresh vacancies upserted and 1 stale skipped, got %d", upserted)
 	}

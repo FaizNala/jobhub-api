@@ -143,14 +143,61 @@ type locationRule struct {
 }
 
 var countryInferenceRules = []locationRule{
+	// Explicit countries first so strings like "Batu Caves, Malaysia" resolve to MY instead of ID.
 	{"indonesia", "ID"},
+	{"singapore", "SG"},
+	{"singapura", "SG"},
+	{"malaysia", "MY"},
+	{"united states", "US"},
+	{"usa", "US"},
+	{"united kingdom", "GB"},
+	{"germany", "DE"},
+	{"australia", "AU"},
+	{"netherlands", "NL"},
+	{"japan", "JP"},
+	{"india", "IN"},
+	{"philippines", "PH"},
+	{"vietnam", "VN"},
+	// Indonesian provinces, metros, and common aliases.
+	{"jabodetabek", "ID"},
+	{"dki jakarta", "ID"},
+	{"jakarta selatan", "ID"},
+	{"jaksel", "ID"},
+	{"jakarta pusat", "ID"},
+	{"jakpus", "ID"},
+	{"jakarta barat", "ID"},
+	{"jakbar", "ID"},
+	{"jakarta timur", "ID"},
+	{"jaktim", "ID"},
+	{"jakarta utara", "ID"},
+	{"jakut", "ID"},
+	{"tangerang selatan", "ID"},
+	{"tangsel", "ID"},
+	{"jawa barat", "ID"},
+	{"west java", "ID"},
+	{"jawa timur", "ID"},
+	{"east java", "ID"},
+	{"jawa tengah", "ID"},
+	{"central java", "ID"},
+	{"banten", "ID"},
+	{"daerah istimewa yogyakarta", "ID"},
+	{"yogyakarta", "ID"},
+	{"jogjakarta", "ID"},
+	{"jogja", "ID"},
+	{"sumatera", "ID"},
+	{"sumatra", "ID"},
+	{"kalimantan", "ID"},
+	{"sulawesi", "ID"},
+	{"riau", "ID"},
+	{"papua", "ID"},
+	{"nusa tenggara", "ID"},
+	{"maluku", "ID"},
+	// Indonesian cities.
 	{"jakarta", "ID"},
 	{"bandung", "ID"},
 	{"surabaya", "ID"},
 	{"bali", "ID"},
 	{"denpasar", "ID"},
-	{"yogyakarta", "ID"},
-	{"jogja", "ID"},
 	{"medan", "ID"},
 	{"semarang", "ID"},
 	{"tangerang", "ID"},
@@ -161,35 +208,95 @@ var countryInferenceRules = []locationRule{
 	{"batam", "ID"},
 	{"malang", "ID"},
 	{"palembang", "ID"},
-	{"singapore", "SG"},
-	{"singapura", "SG"},
-	{"malaysia", "MY"},
+	{"solo", "ID"},
+	{"surakarta", "ID"},
+	{"padang", "ID"},
+	{"balikpapan", "ID"},
+	{"pekanbaru", "ID"},
+	{"bandar lampung", "ID"},
+	{"lampung", "ID"},
+	{"manado", "ID"},
+	{"pontianak", "ID"},
+	{"samarinda", "ID"},
+	{"banjarmasin", "ID"},
+	{"cirebon", "ID"},
+	{"lombok", "ID"},
+	{"mataram", "ID"},
+	{"jambi", "ID"},
+	{"bengkulu", "ID"},
+	{"aceh", "ID"},
+	{"jayapura", "ID"},
+	{"kupang", "ID"},
+	{"cikarang", "ID"},
+	{"karawang", "ID"},
+	{"serang", "ID"},
+	{"cilegon", "ID"},
+	{"mojokerto", "ID"},
+	{"sidoarjo", "ID"},
+	{"gresik", "ID"},
+	{"purwokerto", "ID"},
+	{"tegal", "ID"},
+	{"pekalongan", "ID"},
+	{"kediri", "ID"},
+	{"jember", "ID"},
+	{"banyuwangi", "ID"},
+	{"sukabumi", "ID"},
+	{"tasikmalaya", "ID"},
+	{"garut", "ID"},
+	{"magelang", "ID"},
+	{"klaten", "ID"},
+	{"salatiga", "ID"},
+	{"batu", "ID"},
+	{"binjai", "ID"},
+	{"pematangsiantar", "ID"},
+	{"palu", "ID"},
+	{"kendari", "ID"},
+	{"ambon", "ID"},
+	{"ternate", "ID"},
+	{"sorong", "ID"},
+	{"jkt", "ID"},
+	{"bdg", "ID"},
+	{"sby", "ID"},
+	{"sleman", "ID"},
+	{"bantul", "ID"},
+	{"badung", "ID"},
+	{"gianyar", "ID"},
+	{"cimahi", "ID"},
+	{"purwakarta", "ID"},
+	{"madiun", "ID"},
+	{"kudus", "ID"},
+	{"gorontalo", "ID"},
+	{"palangka raya", "ID"},
+	{"palangkaraya", "ID"},
+	{"bontang", "ID"},
+	{"tarakan", "ID"},
+	{"pangkalpinang", "ID"},
+	{"pasuruan", "ID"},
+	{"probolinggo", "ID"},
+	{"cilacap", "ID"},
+	{"subang", "ID"},
+	{"cianjur", "ID"},
+	{"banjarbaru", "ID"},
+	{"singkawang", "ID"},
+	{"bukittinggi", "ID"},
+	{"tanjungpinang", "ID"},
+	// Non-Indonesian cities.
 	{"kuala lumpur", "MY"},
-	{"united states", "US"},
 	{"san francisco", "US"},
 	{"new york", "US"},
 	{"seattle", "US"},
 	{"austin", "US"},
 	{"california", "US"},
-	{"usa", "US"},
-	{"united kingdom", "GB"},
 	{"london", "GB"},
-	{"germany", "DE"},
 	{"berlin", "DE"},
 	{"munich", "DE"},
-	{"australia", "AU"},
 	{"sydney", "AU"},
 	{"melbourne", "AU"},
-	{"netherlands", "NL"},
 	{"amsterdam", "NL"},
-	{"japan", "JP"},
 	{"tokyo", "JP"},
-	{"india", "IN"},
 	{"bengaluru", "IN"},
 	{"bangalore", "IN"},
-	{"philippines", "PH"},
 	{"manila", "PH"},
-	{"vietnam", "VN"},
 	{"ho chi minh", "VN"},
 }
 
@@ -405,6 +512,31 @@ func normalizeKnownCategory(raw string) string {
 	}
 }
 
+func isASCIIAlnum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func containsWordToken(haystack, needle string) bool {
+	if needle == "" {
+		return false
+	}
+	start := 0
+	for {
+		idx := strings.Index(haystack[start:], needle)
+		if idx < 0 {
+			return false
+		}
+		abs := start + idx
+		end := abs + len(needle)
+		leftOK := abs == 0 || !isASCIIAlnum(haystack[abs-1])
+		rightOK := end == len(haystack) || !isASCIIAlnum(haystack[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = abs + 1
+	}
+}
+
 // InferCountryCode extracts an ISO-2 country code from location text or returns nil for Worldwide/Global roles.
 func InferCountryCode(location string) *string {
 	lower := strings.ToLower(strings.TrimSpace(location))
@@ -413,7 +545,7 @@ func InferCountryCode(location string) *string {
 	}
 
 	for _, rule := range countryInferenceRules {
-		if strings.Contains(lower, rule.needle) {
+		if containsWordToken(lower, rule.needle) {
 			cc := rule.country
 			return &cc
 		}

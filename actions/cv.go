@@ -262,6 +262,9 @@ func enqueueProfileScrapeDemand(ctx context.Context, p *models.CandidateProfile)
 			break
 		}
 	}
+	if enqueued > 0 {
+		TriggerScraperWakeAsync(ctx, "targets", nil)
+	}
 }
 
 func CalculateATSForUser(ctx context.Context, user *models.User, vacancyID int64, customRequirements []string) (ats.MatchResult, error) {

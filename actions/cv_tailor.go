@@ -24,9 +24,11 @@ import (
 const MinTailorCreditsMicroUSD int64 = 25_000
 
 var (
-	ErrTailorSourceRequired   = errors.New("a base CV is required before tailoring")
-	ErrTailorSourceMustBeBase = errors.New("only a base Role CV can be used as the tailoring source")
-	ErrTailorInProgress       = errors.New("a CV tailoring request with this idempotency key is already running")
+	ErrTailorSourceRequired          = errors.New("a base CV is required before tailoring")
+	ErrTailorSourceMustBeBase        = errors.New("only a base Role CV can be used as the tailoring source")
+	ErrTailorInProgress              = errors.New("a CV tailoring request with this idempotency key is already running")
+	ErrTailorVacancyDetailsPending   = errors.New("vacancy details are not available yet")
+	ErrTailorVacancyDetailsUnavailable = errors.New("vacancy has no description or requirements")
 )
 
 type TailorCVInput struct {
@@ -144,6 +146,21 @@ func ExecuteCVTailor(ctx context.Context, user *models.User, input TailorCVInput
 		First(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	if refreshed, ok := HydrateVacancyOnDemand(ctx, &vacancy); ok && refreshed != nil {
+		vacancy = *refreshed
+	}
+	hasDesc := vacancy.Description != nil && strings.TrimSpace(*vacancy.Description) != ""
+	hasReqs := len(vacancy.Requirements.V) > 0
+	if !hasDesc && !hasReqs {
+		if vacancy.SourceProvider == "manual" ||
+			vacancy.HydrationAttempts >= maxHydrationAttempts ||
+			vacancy.RawURL == nil ||
+			strings.TrimSpace(*vacancy.RawURL) == "" {
+			return nil, ErrTailorVacancyDetailsUnavailable
+		}
+		return nil, ErrTailorVacancyDetailsPending
 	}
 
 	sourceCV, err := resolveTailorSourceCV(ctx, user, input.SourceCVID)

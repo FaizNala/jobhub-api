@@ -388,6 +388,20 @@ func ExecuteCVAuditForDocument(ctx context.Context, user *models.User, vacancyID
 		if findErr != nil {
 			return nil, findErr
 		}
+		if refreshed, ok := HydrateVacancyOnDemand(ctx, &v); ok && refreshed != nil {
+			v = *refreshed
+		}
+		hasDesc := v.Description != nil && strings.TrimSpace(*v.Description) != ""
+		hasReqs := len(v.Requirements.V) > 0
+		if !hasDesc && !hasReqs {
+			if v.SourceProvider == "manual" ||
+				v.HydrationAttempts >= maxHydrationAttempts ||
+				v.RawURL == nil ||
+				strings.TrimSpace(*v.RawURL) == "" {
+				return nil, ErrTailorVacancyDetailsUnavailable
+			}
+			return nil, ErrTailorVacancyDetailsPending
+		}
 		vacancyPtr = &v
 		vacancyIDPtr = &v.ID
 		vt := trimPipelineRunes(v.Title, 255)

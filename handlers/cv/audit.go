@@ -234,6 +234,16 @@ func StoreAudit(r *web.Request) *web.Response {
 				"message": "A tailored CV can only be audited against its target vacancy.",
 			}).WithStatus(http.StatusUnprocessableEntity)
 		}
+		if errors.Is(err, actions.ErrTailorVacancyDetailsPending) {
+			return web.JSON(map[string]any{
+				"message": "Full job description isn't available yet. Try again in a moment or open the original posting.",
+			}).WithStatus(http.StatusUnprocessableEntity)
+		}
+		if errors.Is(err, actions.ErrTailorVacancyDetailsUnavailable) {
+			return web.JSON(map[string]any{
+				"message": "This listing doesn't include a job description or requirements to audit against.",
+			}).WithStatus(http.StatusUnprocessableEntity)
+		}
 		if errors.Is(err, actions.ErrAuditInProgress) || errors.Is(err, actions.ErrAuditKeyConflict) {
 			return web.JSON(map[string]any{
 				"message": "A CV audit with this request key is already in progress or used for another target.",

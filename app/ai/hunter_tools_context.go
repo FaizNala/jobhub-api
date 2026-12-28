@@ -45,7 +45,10 @@ Workflow tips:
 - Always preserve typed handles (cv_<id>, vac_<id>, pipe_<id>) from <cv_library>, <focused_cv>, <focused_context>, <tracked_jobs>, and [Shown vacancies: ...]. Never guess IDs.
 - Use <candidate_context> and <tracked_jobs> directly before doing redundant read calls.
 - When the user mentions a specific CV (e.g. "Barista CV"), target that cv_handle with update_cv_document or tailor_cv_for_vacancy instead of overwriting the primary CV.
-- If <attached_pdf status="no_extractable_text"> is shown, honestly explain that the uploaded PDF has no readable text layer (likely scanned/image-based) and invite them to paste the CV text or upload a text-based PDF.`
+- If <attached_pdf status="no_extractable_text"> is shown, honestly explain that the uploaded PDF has no readable text layer (likely scanned/image-based) and invite them to paste the CV text or upload a text-based PDF.
+- When search_vacancies returns details_pending=true on a role, present known fields (title, company, location, salary) honestly without inventing requirements, and note that full details are loading shortly (avoid pushing immediate CV tailoring until details finish loading).
+- When search_vacancies returns count=0 and live_scout_status is not "not_needed", do not call search_vacancies again in a loop; explain clearly that live job boards were already checked, background monitoring was queued, and suggest 1 concrete filter adjustment in the user's language.
+- Keep search_vacancies keywords focused on a single role or company per call; do not pack multiple company names into one keyword list.`
 
 func appendUserContextMetaNote(content string, meta models.HunterMessageContext) string {
 	var parts []string

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -71,7 +72,7 @@ func Index(r *web.Request) *web.Response {
 	var allowedCountries []string
 	if cc != "" {
 		allowedCountries = []string{cc}
-	} else if hasAuth && profile != nil && filters.CVDocumentID == 0 {
+	} else if hasAuth && profile != nil {
 		for code := range actions.ExtractProfileCountries(profile) {
 			allowedCountries = append(allowedCountries, code)
 		}
@@ -164,6 +165,7 @@ func Index(r *web.Request) *web.Response {
 	if hasAuth && len(items) > 0 {
 		actions.AnnotateVacanciesWithMatchMeta(items, profile, eligibleCVs)
 		if search == "" {
+			freshCutoff := time.Now().UTC().Add(-3 * time.Minute)
 			slices.SortStableFunc(items, func(a, b models.Vacancy) int {
 				aScore, bScore := 0, 0
 				if a.MatchMeta != nil {
@@ -172,7 +174,21 @@ func Index(r *web.Request) *web.Response {
 				if b.MatchMeta != nil {
 					bScore = b.MatchMeta.Score
 				}
-				return cmp.Compare(bScore, aScore)
+				if aScore != bScore {
+					return cmp.Compare(bScore, aScore)
+				}
+				// Place hydrated listings slightly ahead of freshly scouted shells on equal fit score.
+				aFreshShell := (a.Description == nil || strings.TrimSpace(*a.Description) == "") &&
+					len(a.Requirements.V) == 0 && a.HydrationAttempts == 0 && a.CreatedAt.UTC().After(freshCutoff)
+				bFreshShell := (b.Description == nil || strings.TrimSpace(*b.Description) == "") &&
+					len(b.Requirements.V) == 0 && b.HydrationAttempts == 0 && b.CreatedAt.UTC().After(freshCutoff)
+				if aFreshShell != bFreshShell {
+					if aFreshShell {
+						return 1
+					}
+					return -1
+				}
+				return 0
 			})
 			if useWideRankedPool && len(items) > limit {
 				items = items[:limit]
@@ -200,6 +216,9 @@ func Show(r *web.Request) *web.Response {
 	vacancy, err := model.FromRoute[models.Vacancy](r, "vacancy")
 	if err != nil {
 		return web.Fail(err)
+	}
+	if refreshed, ok := actions.HydrateVacancyOnDemand(r, &vacancy); ok && refreshed != nil {
+		vacancy = *refreshed
 	}
 
 	return web.JSON(map[string]any{"data": vacancy})

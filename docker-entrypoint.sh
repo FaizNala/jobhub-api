@@ -20,6 +20,10 @@ if [ "$1" = "serve" ]; then
     /app/jobhub-api migrate --force
   fi
 
+  if is_truthy "${AUTO_ACTIVATE_DEFAULT_SOURCES:-false}"; then
+    /app/jobhub-api vacancies:sync --activate-only
+  fi
+
   if is_truthy "${ENABLE_EMBEDDED_WORKERS:-false}"; then
     /app/jobhub-api schedule:work &
     SCHEDULER_PID=$!

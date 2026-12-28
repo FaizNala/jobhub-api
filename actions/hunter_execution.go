@@ -463,7 +463,7 @@ func RunHunterExecution(
 			if turnIdx == 0 && ai.LooksLikeLegacyIntentJSON(turn.Content) {
 				intent := ai.ParseHunterIntentArgs(turn.Content)
 				if ai.HasIntentCriteria(intent) {
-					if searchErr := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); searchErr != nil {
+					if _, searchErr := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); searchErr != nil {
 						return nil, settleOrRefundHunterHold(ctx, prep, totalUsage, lastModelUsed, searchErr)
 					}
 					planMessages = append(planMessages, turn.AssistantMessage)

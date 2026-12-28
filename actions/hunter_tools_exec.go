@@ -14,17 +14,26 @@ import (
 	"app/app/ats"
 	"app/app/cveval"
 	"app/models"
+	"app/services"
 )
 
 type hunterExecState struct {
-	vacancies       []models.Vacancy
-	searchExecuted  bool
-	cvUpdated       bool
-	cvUpdateSummary string
-	actionSummaries []string
-	mutated         map[string]bool
-	extraUsage      ai.CompletionUsage
-	spentUsage      ai.CompletionUsage
+	vacancies          []models.Vacancy
+	searchExecuted     bool
+	liveScoutAttempted bool
+	cvUpdated          bool
+	cvUpdateSummary    string
+	actionSummaries    []string
+	mutated            map[string]bool
+	extraUsage         ai.CompletionUsage
+	spentUsage         ai.CompletionUsage
+}
+
+type hunterSearchToolSummary struct {
+	LiveScoutStatus     string
+	FreshlyScoutedCount int
+	FiltersRelaxed      bool
+	BackgroundQueued    bool
 }
 
 type hunterStepPusher func(id, label, status string, meta map[string]any) error
@@ -131,6 +140,9 @@ func executeOneHunterToolCall(
 		if err != nil {
 			return marshalToolError("vacancy not found"), nil
 		}
+		if refreshed, ok := HydrateVacancyOnDemand(ctx, &vacancy); ok && refreshed != nil {
+			vacancy = *refreshed
+		}
 		if err := pushStep(stepID, fmt.Sprintf("Loaded %s @ %s", vacancy.Title, vacancy.Company), models.HunterStepCompleted, nil); err != nil {
 			return "", err
 		}
@@ -148,6 +160,9 @@ func executeOneHunterToolCall(
 		vacancy, err := model.Find[models.Vacancy](ctx, args.VacancyID)
 		if err != nil {
 			return marshalToolError("vacancy not found"), nil
+		}
+		if refreshed, ok := HydrateVacancyOnDemand(ctx, &vacancy); ok && refreshed != nil {
+			vacancy = *refreshed
 		}
 		candidateSnap := profileToSnapshot(prep.Profile)
 		if args.CVDocumentID > 0 {
@@ -245,7 +260,8 @@ func executeOneHunterToolCall(
 
 	case "search_vacancies":
 		intent := ai.ParseHunterIntentArgs(tc.Arguments)
-		if err := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks); err != nil {
+		summary, err := runHunterVacancySearch(ctx, state, intent, pushStep, callbacks)
+		if err != nil {
 			return "", err
 		}
 		compact := make([]map[string]any, 0, len(state.vacancies))
@@ -260,9 +276,17 @@ func executeOneHunterToolCall(
 				"salary":          v.Salary,
 				"tags":            limitToolStrings(v.Tags.V, 6),
 				"requirements":    limitToolStrings(v.Requirements.V, 5),
+				"details_pending": isVacancyUnhydratedOrTeaser(v),
 			})
 		}
-		return marshalToolResult(map[string]any{"vacancies": compact, "count": len(compact)}), nil
+		return marshalToolResult(map[string]any{
+			"vacancies":             compact,
+			"count":                 len(compact),
+			"live_scout_status":     summary.LiveScoutStatus,
+			"freshly_scouted_count": summary.FreshlyScoutedCount,
+			"filters_relaxed":       summary.FiltersRelaxed,
+			"background_queued":     summary.BackgroundQueued,
+		}), nil
 
 	case "add_to_tracker":
 		args, parseErr := ai.ParseHunterTrackerAddArgs(tc.Arguments)
@@ -411,28 +435,74 @@ func runHunterVacancySearch(
 	intent ai.HunterIntent,
 	pushStep hunterStepPusher,
 	callbacks HunterStreamCallbacks,
-) error {
-	if err := pushStep("step-search", "Scouting active job boards and listings", models.HunterStepRunning, nil); err != nil {
-		return err
+) (hunterSearchToolSummary, error) {
+	summary := hunterSearchToolSummary{LiveScoutStatus: "not_needed"}
+
+	if err := pushStep("step-search", "Checking saved job listings", models.HunterStepRunning, nil); err != nil {
+		return summary, err
 	}
-	vacancies, err := searchHunterVacancies(ctx, intent)
+	res, err := searchHunterVacanciesDetailed(ctx, intent, nil)
 	if err != nil {
-		return err
+		return summary, err
 	}
-	if len(vacancies) < 3 {
-		enqueueHunterDemand(ctx, intent)
-	}
-	state.searchExecuted = true
-	state.vacancies = vacancies
-	if err := pushStep("step-search", fmt.Sprintf("Matched %d verified role listings", len(vacancies)), models.HunterStepCompleted, nil); err != nil {
-		return err
-	}
-	if callbacks.OnJobs != nil {
-		if cbErr := callbacks.OnJobs(vacancies); cbErr != nil {
-			return cbErr
+
+	scraperCfg := services.From(ctx).Scraper
+	shouldScoutLive := res.StrictCount < 3 && !state.liveScoutAttempted &&
+		(scraperCfg.InternalURL != "" || strings.EqualFold(intent.WorkplaceType, models.WorkplaceRemote) || isGlobalRemoteLocation(intent.Location))
+	if shouldScoutLive && !scraperCfg.IsTesting {
+		state.liveScoutAttempted = true
+		if err := pushStep("step-search", "Scouting live job boards...", models.HunterStepRunning, nil); err != nil {
+			return summary, err
+		}
+		scout := ScoutLiveVacancies(ctx, intent)
+		if ctx.Err() != nil {
+			return summary, ctx.Err()
+		}
+		summary.LiveScoutStatus = scout.Status
+		if len(scout.UpsertedIDs) > 0 {
+			summary.FreshlyScoutedCount = len(scout.UpsertedIDs)
+			state.mutated["vacancies"] = true
+			res, err = searchHunterVacanciesDetailed(ctx, intent, scout.UpsertedIDs)
+			if err != nil {
+				return summary, err
+			}
+		}
+
+		unhydratedIDs := make([]int64, 0, min(len(res.Vacancies), 8))
+		for i := 0; i < len(res.Vacancies) && i < 8; i++ {
+			if isVacancyUnhydratedOrTeaser(res.Vacancies[i]) {
+				unhydratedIDs = append(unhydratedIDs, res.Vacancies[i].ID)
+			}
+		}
+		if len(unhydratedIDs) > 0 {
+			TriggerScraperWakeAsync(ctx, "hydrate", unhydratedIDs)
 		}
 	}
-	return nil
+
+	summary.FiltersRelaxed = res.Relaxed
+	if res.StrictCount < 3 {
+		enqueueHunterDemand(ctx, intent, false)
+		TriggerScraperWakeAsync(ctx, "targets", nil)
+		summary.BackgroundQueued = true
+	} else if summary.LiveScoutStatus == "ok" || summary.LiveScoutStatus == "partial_timeout" {
+		enqueueHunterDemand(ctx, intent, true)
+	}
+
+	state.searchExecuted = true
+	state.vacancies = res.Vacancies
+	stepLabel := fmt.Sprintf("Matched %d verified role listings", len(res.Vacancies))
+	if summary.FreshlyScoutedCount > 0 {
+		stepLabel = fmt.Sprintf("Found %d roles (%d fresh)", len(res.Vacancies), summary.FreshlyScoutedCount)
+	}
+	if err := pushStep("step-search", stepLabel, models.HunterStepCompleted, nil); err != nil {
+		return summary, err
+	}
+	if callbacks.OnJobs != nil {
+		if cbErr := callbacks.OnJobs(res.Vacancies); cbErr != nil {
+			return summary, cbErr
+		}
+	}
+	return summary, nil
 }
 
 func queryUserTrackedJobs(ctx context.Context, user *models.User, args ai.HunterListTrackedArgs) ([]map[string]any, error) {

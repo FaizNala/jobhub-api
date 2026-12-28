@@ -278,6 +278,20 @@ func executeHunterTailorCV(
 	if err != nil {
 		return marshalToolError("active vacancy not found"), nil
 	}
+	if refreshed, ok := HydrateVacancyOnDemand(ctx, &vacancy); ok && refreshed != nil {
+		vacancy = *refreshed
+	}
+	hasDesc := vacancy.Description != nil && strings.TrimSpace(*vacancy.Description) != ""
+	hasReqs := len(vacancy.Requirements.V) > 0
+	if !hasDesc && !hasReqs {
+		if vacancy.SourceProvider == "manual" ||
+			vacancy.HydrationAttempts >= maxHydrationAttempts ||
+			vacancy.RawURL == nil ||
+			strings.TrimSpace(*vacancy.RawURL) == "" {
+			return marshalToolError("this listing does not include a job description or requirements to tailor against (no tailoring credits were charged)"), nil
+		}
+		return marshalToolError("full job description is not available yet; wait briefly for background hydration or open the original posting (no tailoring credits were charged)"), nil
+	}
 
 	sourceCV := resolveHunterTailorSourceCV(prep, args.SourceCVID)
 	if sourceCV == nil {
