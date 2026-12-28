@@ -103,6 +103,16 @@ func StoreTailor(r *web.Request) *web.Response {
 				"message": "Only a base Role CV can be used as the tailoring source.",
 			}).WithStatus(http.StatusUnprocessableEntity)
 		}
+		if errors.Is(err, actions.ErrTailorVacancyDetailsPending) {
+			return web.JSON(map[string]any{
+				"message": "Full job description isn't available yet. Try again in a moment or open the original posting.",
+			}).WithStatus(http.StatusUnprocessableEntity)
+		}
+		if errors.Is(err, actions.ErrTailorVacancyDetailsUnavailable) {
+			return web.JSON(map[string]any{
+				"message": "This listing doesn't include a job description or requirements to tailor against.",
+			}).WithStatus(http.StatusUnprocessableEntity)
+		}
 		if errors.Is(err, ai.ErrAINotConfigured) || errors.Is(err, actions.ErrAuditModelNotFound) {
 			return web.JSON(map[string]any{
 				"message": "AI tailoring service is not configured right now.",

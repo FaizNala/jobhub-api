@@ -333,6 +333,7 @@ func enqueueCVScrapeDemand(ctx context.Context, userID int64, doc *models.CVDocu
 		WorkplaceType: workplace,
 		Category:      scraper.InferCategory("", doc.TargetRole, ""),
 	})
+	TriggerScraperWakeAsync(ctx, "targets", nil)
 }
 
 func trimOptStr(v *string) *string {

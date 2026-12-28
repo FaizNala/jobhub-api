@@ -109,6 +109,20 @@ func TestBilingualCategoriesAndLocationDisplay(t *testing.T) {
 	if got := InferCountryCode("Worldwide"); got != nil {
 		t.Fatalf("expected nil country_code for Worldwide, got %v", *got)
 	}
+	if got := InferCountryCode("Batu Caves, Malaysia"); got == nil || *got != "MY" {
+		t.Fatalf("expected MY for Batu Caves, Malaysia, got %v", got)
+	}
+	if got := InferCountryCode("Batumi, Georgia"); got != nil {
+		t.Fatalf("expected nil for Batumi, Georgia, got %v", *got)
+	}
+	if got := InferCountryCode("Solothurn, Switzerland"); got != nil {
+		t.Fatalf("expected nil for Solothurn, Switzerland, got %v", *got)
+	}
+	for _, idLoc := range []string{"Jawa Barat", "Tangsel", "Jabodetabek", "Jaksel", "Jogja", "Sumatera Utara", "JKT", "SBY", "BDG", "Sleman", "Cimahi", "Badung"} {
+		if got := InferCountryCode(idLoc); got == nil || *got != "ID" {
+			t.Fatalf("expected ID for %q, got %v", idLoc, got)
+		}
+	}
 	if got := NormalizeLocationDisplay("Jakarta; Bandung; Surabaya; Bali"); got != "Jakarta (+3)" {
 		t.Fatalf("expected compact multi-city display, got %q", got)
 	}

@@ -61,6 +61,70 @@ func isVacancyUnhydratedOrTeaser(v models.Vacancy) bool {
 	return utf8.RuneCountInString(strings.TrimSpace(*v.Description)) < teaserMaxRunes && len(v.Requirements.V) == 0
 }
 
+// ListUnhydratedVacanciesByIDs returns eligible unhydrated rows for prioritized vacancy IDs.
+func ListUnhydratedVacanciesByIDs(ctx context.Context, ids []int64, limit int) ([]HydrationCandidate, error) {
+	if len(ids) == 0 {
+		return []HydrationCandidate{}, nil
+	}
+	safeLimit := min(max(limit, 1), 100)
+	cleanIDs := make([]int64, 0, min(len(ids), safeLimit))
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id > 0 {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				cleanIDs = append(cleanIDs, id)
+				if len(cleanIDs) >= safeLimit {
+					break
+				}
+			}
+		}
+	}
+	if len(cleanIDs) == 0 {
+		return []HydrationCandidate{}, nil
+	}
+
+	rows, err := model.Query[models.Vacancy]().
+		WhereEq("is_active", true).
+		WhereIn("id", cleanIDs).
+		Where("source_provider", "!=", "manual").
+		WhereNotNull("raw_url").
+		Where("raw_url", "!=", "").
+		WhereNotNull("external_id").
+		Where("external_id", "!=", "").
+		Where("hydration_attempts", "<", maxHydrationAttempts).
+		WhereRaw(needsHydrationSQL).
+		Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query prioritized unhydrated vacancies: %w", err)
+	}
+
+	byID := make(map[int64]HydrationCandidate, len(rows))
+	for _, row := range rows {
+		rawURL := strings.TrimSpace(*row.RawURL)
+		extID := strings.TrimSpace(*row.ExternalID)
+		if rawURL == "" || extID == "" {
+			continue
+		}
+		byID[row.ID] = HydrationCandidate{
+			ID:             row.ID,
+			SourceProvider: row.SourceProvider,
+			ExternalID:     extID,
+			RawURL:         rawURL,
+			Title:          row.Title,
+			Company:        row.Company,
+		}
+	}
+
+	out := make([]HydrationCandidate, 0, len(byID))
+	for _, id := range cleanIDs {
+		if cand, ok := byID[id]; ok {
+			out = append(out, cand)
+		}
+	}
+	return out, nil
+}
+
 // ListUnhydratedVacancies distributes newest eligible unhydrated or teaser vacancies fairly across providers.
 func ListUnhydratedVacancies(ctx context.Context, limit int) ([]HydrationCandidate, error) {
 	now := date.Now(ctx).UTC()
@@ -210,13 +274,19 @@ func ApplyVacancyHydrations(ctx context.Context, updates []HydrationUpdate, fail
 			applyEmail = scraper.ExtractApplyEmail(cleaned)
 		}
 
+		// Prevent genuinely short listings (e.g. concise UMKM posts with no bullets) from looping forever.
+		nextAttempts := 0
+		if utf8.RuneCountInString(cleaned) < teaserMaxRunes && len(reqs) == 0 {
+			nextAttempts = maxHydrationAttempts
+		}
+
 		values := db.Values{
 			"category":           category,
 			"description":        cleaned,
 			"requirements":       db.NewJSON(reqs),
 			"tags":               db.NewJSON(tags),
 			"apply_email":        applyEmail,
-			"hydration_attempts": 0,
+			"hydration_attempts": nextAttempts,
 			"hydration_next_at":  nil,
 			"updated_at":         now,
 		}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"go.laravel.com/date"
 	"go.laravel.com/model"
@@ -238,6 +239,26 @@ func ListUnhydratedVacancies(r *web.Request) *web.Response {
 	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
 		if parsedLimit, err := strconv.Atoi(rawLimit); err == nil && parsedLimit > 0 {
 			limit = min(parsedLimit, maxBatch)
+		}
+	}
+
+	if rawIDs := strings.TrimSpace(r.URL.Query().Get("ids")); rawIDs != "" {
+		parts := strings.Split(rawIDs, ",")
+		ids := make([]int64, 0, min(len(parts), maxBatch))
+		for _, part := range parts {
+			if parsedID, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && parsedID > 0 {
+				ids = append(ids, parsedID)
+				if len(ids) >= maxBatch {
+					break
+				}
+			}
+		}
+		if len(ids) > 0 {
+			items, err := actions.ListUnhydratedVacanciesByIDs(r, ids, limit)
+			if err != nil {
+				return web.Fail(err)
+			}
+			return web.JSON(map[string]any{"data": items})
 		}
 	}
 

@@ -547,13 +547,18 @@ func BuildDailyMatchDeck(ctx context.Context, user *models.User, input DailyDeck
 		return nil, fmt.Errorf("query daily deck pool: %w", err)
 	}
 
+	freshShellCutoff := date.Now(ctx).UTC().Add(-3 * time.Minute)
 	candidates := make([]models.Vacancy, 0, len(pool))
+	freshShellIDs := make(map[int64]struct{})
 	for _, v := range pool {
 		if _, excluded := excludedVacancyIDs[v.ID]; excluded {
 			continue
 		}
 		if len(targetCountries) > 0 && !vacancyCompatibleWithCountries(v, targetCountries) {
 			continue
+		}
+		if isVacancyUnhydratedOrTeaser(v) && v.HydrationAttempts == 0 && !v.CreatedAt.IsZero() && v.CreatedAt.UTC().After(freshShellCutoff) {
+			freshShellIDs[v.ID] = struct{}{}
 		}
 		candidates = append(candidates, v)
 	}
@@ -587,16 +592,32 @@ func BuildDailyMatchDeck(ctx context.Context, user *models.User, input DailyDeck
 		return cmp.Compare(b.ID, a.ID)
 	})
 
-	// Return only role-aligned matches when present so unrelated roles (e.g. Kasir/Satpam) never pad a relevant deck.
-	aligned := make([]models.Vacancy, 0, len(candidates))
+	// Prioritize aligned ready jobs, then aligned fresh shells, then fallback ready, then fallback fresh shells.
+	readyAligned := make([]models.Vacancy, 0, len(candidates))
+	freshAligned := make([]models.Vacancy, 0)
+	readyFallback := make([]models.Vacancy, 0)
+	freshFallback := make([]models.Vacancy, 0)
 	for _, v := range candidates {
-		if v.MatchMeta != nil && !v.MatchMeta.IsFallback && v.MatchMeta.Score >= 30 {
-			aligned = append(aligned, v)
+		_, isFresh := freshShellIDs[v.ID]
+		isAligned := v.MatchMeta != nil && !v.MatchMeta.IsFallback && v.MatchMeta.Score >= 30
+		switch {
+		case isAligned && !isFresh:
+			readyAligned = append(readyAligned, v)
+		case isAligned && isFresh:
+			freshAligned = append(freshAligned, v)
+		case !isAligned && !isFresh:
+			readyFallback = append(readyFallback, v)
+		default:
+			freshFallback = append(freshFallback, v)
 		}
 	}
-	ordered := candidates
-	if len(aligned) > 0 {
-		ordered = aligned
+	ordered := make([]models.Vacancy, 0, len(candidates))
+	if len(readyAligned)+len(freshAligned) > 0 {
+		ordered = append(ordered, readyAligned...)
+		ordered = append(ordered, freshAligned...)
+	} else {
+		ordered = append(ordered, readyFallback...)
+		ordered = append(ordered, freshFallback...)
 	}
 	if ent.MultiCVMatching && input.CVDocumentID == 0 && len(eligibleCVs) > 1 {
 		ordered = interleaveVacanciesByCV(ordered, eligibleCVs)

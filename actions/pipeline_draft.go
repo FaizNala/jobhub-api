@@ -90,6 +90,11 @@ func ExecuteGeneratePipelineDraft(
 	if err := loadVacancyRelation(ctx, item); err != nil {
 		return nil, err
 	}
+	if item.Vacancy != nil {
+		if refreshed, ok := HydrateVacancyOnDemand(ctx, item.Vacancy); ok && refreshed != nil {
+			item.Vacancy = refreshed
+		}
+	}
 
 	var cvDoc *models.CVDocument
 	if input.CVDocumentID > 0 {

@@ -3,6 +3,7 @@ package services
 import (
 	"cmp"
 	"context"
+	"strings"
 	"time"
 
 	laravel "go.laravel.com"
@@ -42,12 +43,14 @@ type AIConfig struct {
 }
 
 type ScraperConfig struct {
+	InternalURL    string
 	WebhookSecret  string
 	SerpAPIKey     string
 	DailySearchCap int
 	MaxBatchSize   int
 	Timeout        time.Duration
 	ProviderDelay  time.Duration
+	IsTesting      bool
 }
 
 type Services struct {
@@ -123,12 +126,14 @@ func New(env *config.Env, app *laravel.App) Services {
 			DeepOutputMicroUSDPer1M:     positiveInt64Or(int64(env.Int("AI_DEEP_OUTPUT_MICRO_USD_PER_1M", 15_000_000)), 15_000_000),
 		},
 		Scraper: ScraperConfig{
+			InternalURL:    strings.TrimRight(strings.TrimSpace(env.String("SCRAPER_INTERNAL_URL", "")), "/"),
 			WebhookSecret:  env.String("SCRAPER_WEBHOOK_SECRET", defaultWebhookSecret),
 			SerpAPIKey:     env.String("SCRAPER_SERPAPI_KEY", ""),
 			DailySearchCap: dailySearchCap,
 			MaxBatchSize:   100,
 			Timeout:        15 * time.Second,
 			ProviderDelay:  providerDelay,
+			IsTesting:      env.String("APP_ENV", "") == string(config.Testing),
 		},
 	}
 }

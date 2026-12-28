@@ -24,6 +24,7 @@ type ScrapeDemandInput struct {
 	WorkplaceType string
 	Category      string
 	IsBaseline    bool
+	MarkSynced    bool
 }
 
 type TargetSyncSummary struct {
@@ -73,7 +74,10 @@ func recordSingleScrapeDemand(ctx context.Context, input ScrapeDemandInput) erro
 		location = ""
 	}
 	cc := input.CountryCode
-	if cc == nil && location != "" {
+	if isGlobalRemoteLocation(input.Location) || isGlobalRemoteLocation(location) {
+		location = "Worldwide"
+		cc = nil
+	} else if cc == nil && location != "" {
 		cc = scraper.InferCountryCode(location)
 	}
 	ccStr := ""
@@ -88,55 +92,75 @@ func recordSingleScrapeDemand(ctx context.Context, input ScrapeDemandInput) erro
 	}
 
 	workplace := strings.TrimSpace(input.WorkplaceType)
+	cityKey := extractSpecificCity(location)
 	targetKey := fmt.Sprintf("%s|%s|%s|%s", query, ccStr, workplace, category)
+	if cityKey != "" {
+		targetKey += "|" + cityKey
+	}
 
 	now := date.Now(ctx).UTC()
-	existing, err := model.Query[models.ScrapeTarget]().
-		WhereEq("target_key", targetKey).
-		First(ctx)
-	if err != nil && !db.IsNotFound(err) {
-		return fmt.Errorf("lookup scrape target: %w", err)
+	var wpPtr, catPtr *string
+	if workplace != "" {
+		wpPtr = &workplace
+	}
+	if category != "" {
+		catPtr = &category
+	}
+	var nextSyncAt *time.Time
+	var lastSyncedAt *time.Time
+	if input.MarkSynced {
+		next := now.Add(12 * time.Hour)
+		nextSyncAt = &next
+		synced := now
+		lastSyncedAt = &synced
+	} else {
+		next := now
+		nextSyncAt = &next
 	}
 
-	if db.IsNotFound(err) {
-		var wpPtr, catPtr *string
-		if workplace != "" {
-			wpPtr = &workplace
-		}
-		if category != "" {
-			catPtr = &category
-		}
-		target := models.ScrapeTarget{
-			Query:           query,
-			Location:        location,
-			CountryCode:     cc,
-			WorkplaceType:   wpPtr,
-			Category:        catPtr,
-			TargetKey:       targetKey,
-			IsBaseline:      input.IsBaseline,
-			DemandCount:     1,
-			CooldownHours:   12,
-			Status:          models.ScrapeTargetStatusActive,
-			LastRequestedAt: now,
-			NextSyncAt:      &now,
-		}
-		if createErr := model.Create(ctx, &target); createErr != nil {
-			return fmt.Errorf("create scrape target: %w", createErr)
-		}
-		return nil
+	row := db.Values{
+		"query":             query,
+		"location":          location,
+		"country_code":      cc,
+		"workplace_type":    wpPtr,
+		"category":          catPtr,
+		"target_key":        targetKey,
+		"is_baseline":       input.IsBaseline,
+		"demand_count":      1,
+		"cooldown_hours":    12,
+		"status":            models.ScrapeTargetStatusActive,
+		"last_requested_at": now,
+		"last_synced_at":    lastSyncedAt,
+		"next_sync_at":      nextSyncAt,
+		"created_at":        now,
+		"updated_at":        now,
 	}
 
-	updates := db.Values{
-		"demand_count":      existing.DemandCount + 1,
+	conflictSet := db.Values{
+		"demand_count":      db.Raw("scrape_targets.demand_count + 1"),
 		"last_requested_at": now,
 		"status":            models.ScrapeTargetStatusActive,
 		"updated_at":        now,
 	}
-	if location != "" && existing.Location == "" {
-		updates["location"] = location
+	if location != "" {
+		conflictSet["location"] = db.Raw(
+			"CASE WHEN btrim(scrape_targets.location) = '' THEN ? ELSE scrape_targets.location END",
+			location,
+		)
 	}
-	if err := model.Update(ctx, &existing, updates); err != nil {
-		return fmt.Errorf("update scrape target demand: %w", err)
+	if input.MarkSynced {
+		conflictSet["last_synced_at"] = now
+		conflictSet["next_sync_at"] = now.Add(12 * time.Hour)
+		conflictSet["last_error"] = nil
+	}
+
+	if _, err := db.Table("scrape_targets").UpsertSet(
+		ctx,
+		[]db.Values{row},
+		[]string{"target_key"},
+		conflictSet,
+	); err != nil {
+		return fmt.Errorf("upsert scrape target demand: %w", err)
 	}
 	return nil
 }
@@ -242,7 +266,7 @@ func SyncActiveCVScrapeDemand(ctx context.Context) (int, error) {
 			ccStr = *cc
 		}
 		for _, query := range roleQueries {
-			dedupeKey := query + "|" + ccStr + "|" + workplace
+			dedupeKey := query + "|" + ccStr + "|" + workplace + "|" + extractSpecificCity(loc)
 			if _, dup := seen[dedupeKey]; dup {
 				continue
 			}
@@ -314,6 +338,38 @@ func SyncDueScrapeTargets(ctx context.Context, limit int) (*TargetSyncSummary, e
 	}
 
 	cfg := services.From(ctx).Scraper
+	serpConfigured := strings.TrimSpace(cfg.SerpAPIKey) != ""
+	if !serpConfigured {
+		nowUTC := date.Now(ctx).UTC()
+		remoteLimit := limit
+		if remoteLimit <= 0 || remoteLimit > 100 {
+			remoteLimit = 20
+		}
+		targets, err = model.Query[models.ScrapeTarget]().
+			WhereEq("status", models.ScrapeTargetStatusActive).
+			WhereNull("country_code").
+			WhereGroup(func(g *model.Builder[models.ScrapeTarget]) *model.Builder[models.ScrapeTarget] {
+				return g.WhereNull("next_sync_at").OrWhere("next_sync_at", "<=", nowUTC)
+			}).
+			WhereGroup(func(g *model.Builder[models.ScrapeTarget]) *model.Builder[models.ScrapeTarget] {
+				return g.WhereGroup(func(rem *model.Builder[models.ScrapeTarget]) *model.Builder[models.ScrapeTarget] {
+					return rem.WhereEq("workplace_type", models.WorkplaceRemote).
+						WhereRaw("lower(btrim(location)) IN ('', 'worldwide', 'remote', 'global', 'anywhere', 'remote / worldwide', 'remote / flexible', 'remote (global)')")
+				}).OrWhereGroup(func(gl *model.Builder[models.ScrapeTarget]) *model.Builder[models.ScrapeTarget] {
+					return gl.WhereRaw("(workplace_type IS NULL OR btrim(workplace_type) = '')").
+						WhereRaw("lower(btrim(location)) IN ('worldwide', 'remote', 'global', 'anywhere', 'remote / worldwide', 'remote / flexible', 'remote (global)')")
+				})
+			}).
+			OrderByDesc("is_baseline").
+			OrderByDesc("demand_count").
+			OrderBy("id").
+			Limit(remoteLimit).
+			Get(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list due remote scrape targets: %w", err)
+		}
+	}
+
 	summary := &TargetSyncSummary{
 		PausedIdle:    pausedIdle,
 		FailedTargets: []string{},
@@ -321,12 +377,23 @@ func SyncDueScrapeTargets(ctx context.Context, limit int) (*TargetSyncSummary, e
 
 	dailyKey := "scraper:google_jobs:" + now.Format("2006-01-02")
 	for _, target := range targets {
-		summary.TargetsProcessed++
+		isRemoteTarget := target.WorkplaceType != nil && *target.WorkplaceType == models.WorkplaceRemote
+		isBlankWorkplace := target.WorkplaceType == nil || strings.TrimSpace(*target.WorkplaceType) == ""
+		isGlobalLoc := isGlobalRemoteLocation(target.Location)
+		isGlobalRemoteTarget := target.CountryCode == nil &&
+			((isRemoteTarget && (strings.TrimSpace(target.Location) == "" || isGlobalLoc)) ||
+				(isBlankWorkplace && isGlobalLoc))
+		// Leave non-global-remote targets (including ID + Remote and On-Site/Hybrid empty-location) for jobhub-scraper when SerpAPI is not configured.
+		if !isGlobalRemoteTarget && !serpConfigured {
+			continue
+		}
+
 		var collected []scraper.NormalizedVacancy
 		var targetErr error
+		executedAny := false
 
-		isRemoteTarget := target.WorkplaceType != nil && *target.WorkplaceType == models.WorkplaceRemote
-		if isRemoteTarget || target.CountryCode == nil || strings.TrimSpace(cfg.SerpAPIKey) == "" {
+		if isGlobalRemoteTarget {
+			executedAny = true
 			items, remErr := scraper.FetchRemotiveSearch(ctx, cfg.Timeout, target.Query)
 			if remErr != nil {
 				targetErr = remErr
@@ -335,10 +402,11 @@ func SyncDueScrapeTargets(ctx context.Context, limit int) (*TargetSyncSummary, e
 			}
 		}
 
-		if strings.TrimSpace(cfg.SerpAPIKey) != "" {
+		if serpConfigured {
 			usedCount, _, cacheErr := cache.Get[int64](ctx, dailyKey)
 			if cacheErr == nil && usedCount < int64(cfg.DailySearchCap) {
 				if _, incErr := cache.IncrementOrAdd(ctx, dailyKey, 1, 26*time.Hour); incErr == nil {
+					executedAny = true
 					gItems, gErr := scraper.FetchGoogleJobsTarget(ctx, cfg, target)
 					if gErr != nil {
 						targetErr = gErr
@@ -348,6 +416,12 @@ func SyncDueScrapeTargets(ctx context.Context, limit int) (*TargetSyncSummary, e
 				}
 			}
 		}
+
+		// Do not advance cooldown if daily cap skipped execution of a non-remote target.
+		if !executedAny {
+			continue
+		}
+		summary.TargetsProcessed++
 
 		if len(collected) == 0 && targetErr != nil {
 			_ = model.Update(ctx, &target, db.Values{
